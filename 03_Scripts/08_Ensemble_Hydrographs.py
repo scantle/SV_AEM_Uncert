@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 from sklearn.metrics import r2_score
+import geopandas as gpd
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Setup
@@ -27,12 +28,24 @@ well_subset = [w.strip().upper() for w in sys.argv[3].split(',')] if len(sys.arg
 # Extract iteration number...
 iter = obs_file.name.split('.')[1]
 
-plt_dir = paths.PLOT_DIR / f'{f_dir.name}_iter{iter}'
+# Batch folders from launch_ies.py keep results in <batch>/manager
+run_name = f_dir.parent.name if f_dir.name == 'manager' else f_dir.name
+plt_dir = paths.PLOT_DIR / f'{run_name}_iter{iter}'
 hds_plot_dir = plt_dir / 'hds_plots'
 hds_plot_dir.mkdir(parents=True, exist_ok=True)
 
 head_obs_file = data_dir / 'head_obs_master.csv'
 str_obs_file = data_dir / 'streamflow_obs_std.csv'
+
+# Stream gauge cells (row, col, 1-based; SFR gage reaches in SVIHM.gag) and model grid for the locator maps
+GAUGES = {'FJ':  (61, 10, 'Fort Jones (USGS)'),
+          'SCK': (73, 29, 'Lower Shackleford Creek (DWR)'),
+          'AS':  (133, 129, 'Above Serpa Lane (RCD)'),
+          'BY':  (280, 129, 'Below Youngs Dam (RCD)')}
+xoff, yoff, nrow, dx = 499977.0, 4571330.0, 440, 100.0
+domain_shp = paths.GIS_DIR / 'Model_Domain_20180222.shp'
+sfr_shp = paths.GIS_DIR / 'sfr_properties.shp'
+n_members = 30   # ensemble members drawn as thin lines on the streamflow plots
 
 plt.ioff()  # faster
 
@@ -51,6 +64,41 @@ plt.rcParams.update({
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Functions
+#----------------------------------------------------------------------------------------------------------------------#
+
+def cell_xy(r, c):
+    """Cell center (UTM) from 1-based row, col"""
+    return xoff + (c - 0.5) * dx, yoff + nrow * dx - (r - 0.5) * dx
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def gauge_locator(fig, rect, x, y):
+    """Small model-domain map with the stream network and the gauge marked"""
+    ax = fig.add_axes(rect)
+    domain.boundary.plot(ax=ax, color='0.4', lw=0.6)
+    sfr.plot(ax=ax, color='C0', lw=0, alpha=0.6)
+    ax.scatter([x], [y], s=60, marker='*', color='C3', edgecolor='k', lw=0.5, zorder=5)
+    ax.set_aspect('equal')
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_xlabel('')
+    ax.set_ylabel('')
+    ax.grid(False)
+    ax.set_facecolor('white')
+    return ax
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def ensemble_bands(ax, x, m):
+    """5-95% and 25-75% bands, a sample of members and the median. Returns the 5/25/50/75/95 percentiles."""
+    q = np.nanpercentile(m, [5, 25, 50, 75, 95], axis=0)
+    ax.fill_between(x, q[0], q[4], color='0.85', lw=0, label='ensemble 5-95%')
+    ax.fill_between(x, q[1], q[3], color='0.7', lw=0, label='ensemble 25-75%')
+    for r in m.index[np.random.default_rng(0).permutation(len(m))[:n_members]]:
+        ax.plot(x, m.loc[r].values, color='0.5', lw=0.3, alpha=0.5)
+    ax.plot(x, q[2], color='0.25', lw=1.0, label='ensemble median')
+    return q
+
 #----------------------------------------------------------------------------------------------------------------------#
 
 def parse_daily_date_from_obsnme(obsnme: str):
@@ -93,6 +141,10 @@ head_obs = pd.read_csv(head_obs_file)
 head_obs["date"] = pd.to_datetime(head_obs["date"])
 str_obs = pd.read_csv(str_obs_file)
 
+# Model domain and stream network for the gauge locator maps
+domain = gpd.read_file(domain_shp)
+sfr = gpd.read_file(sfr_shp).set_crs(domain.crs, allow_override=True)
+
 # PEST iteration results
 run_results = pd.read_csv(obs_file, dtype={"real_name": str}, index_col=['real_name'])
 
@@ -130,103 +182,64 @@ print(f"BY lNSE: {run_results.loc['base','by_nse']} lkge: {run_results.loc['base
 print(f"SK lNSE: {run_results.loc['base','sck_nse']} lkge: {run_results.loc['base','sck_kge']}")
 
 #----------------------------------------------------------------------------------------------------------------------#
-# Plot streamflow groups
+# Plot streamflow gauges (with locator map)
 #----------------------------------------------------------------------------------------------------------------------#
 
-# Only use the "str_*" groups for now (ignore vol_* for this first pass)
-str_groups = [g for g in str_obs["obsgnme"].unique() if str(g).startswith(("str_", "str7d_"))]
-
-for g in str_groups:
-    # Subset obs for this stream group
-    sub = str_obs.loc[str_obs["obsgnme"] == g].copy()
-
-    # Parse dates (daily streamflow)
-    sub["date"] = sub["obsnme"].apply(parse_daily_date_from_obsnme)
-
-    # Drop any rows where date parsing failed (shouldn't be many if at all)
-    sub = sub.dropna(subset=["date"])
-
-    # Restrict to obs that we actually have in the run_results columns
-    common_obs = sorted(set(sub["obsnme_lower"]) & set(run_results.columns))
-    if len(common_obs) == 0:
-        print(f"[WARN] No matching obs in run_results for group {g}")
+# One figure per gauge: 7-day targets (daily targets for older runs) with the ensemble as 5-95% / 25-75% bands, the
+# median, a sample of members and the base, observed daily flow behind, and the per-target bias (sim - obs, log10)
+for gid, (r, c, label) in tqdm(GAUGES.items(), desc='Gauge:'):
+    tgt = str_obs[(str_obs['obsgnme'] == f'str7d_{gid}') & str_obs['obsnme_lower'].isin(run_results.columns)].copy()
+    if tgt.empty:
+        tgt = str_obs[(str_obs['obsgnme'] == f'str_{gid}') & str_obs['obsnme_lower'].isin(run_results.columns)].copy()
+    if tgt.empty:
+        print(f'[WARN] No matching streamflow obs in run_results for {gid}')
         continue
+    daily = str_obs[str_obs['obsgnme'] == f'str_{gid}'].copy()
+    for df in [tgt, daily]:
+        df['date'] = df['obsnme'].apply(parse_daily_date_from_obsnme)
+    tgt = tgt.dropna(subset=['date']).sort_values('date')
+    daily = daily.dropna(subset=['date']).sort_values('date')
 
-    sub = sub[sub["obsnme_lower"].isin(common_obs)].copy()
+    x = tgt['date'].values
+    y_obs = 10 ** tgt['obsval'].values
+    wt = tgt['weight'].values > 0
+    sim = run_results[tgt['obsnme_lower']]
+    base_sim = sim.loc['base'] if 'base' in sim.index else None
+    ens_sim = sim.drop(index='base', errors='ignore')
 
-    # Sort by date for nice plotting
-    sub = sub.sort_values("date")
-
-    # Re-establish the column ordering to match the sorted dates
-    obs_cols = sub["obsnme_lower"].tolist()
-
-    # Extract simulated values for these obs (all realizations)
-    sim = run_results[obs_cols]
-
-    # X-axis
-    x = sub["date"].values
-
-    # Observed values and std dev
-    y_obs  = 10**sub["obsval"].values
-    y_std  = sub["standard_deviation"].values
-    y_hi   = y_obs + 1.0 * y_std
-    y_lo   = y_obs - 1.0 * y_std
-
-    # Separate base realization from the rest
-    if "base" in sim.index:
-        base_sim = 10**sim.loc["base"].values
-        ens_sim  = sim.drop(index="base")
-    else:
-        base_sim = None
-        ens_sim  = sim
-
-    n_ens = ens_sim.shape[0]
-
-    # Make the plot
-    if g == 'str_FJ':
-        fig, ax = plt.subplots(figsize=(14, 5))
-    else:
-        fig, ax = plt.subplots(figsize=(12, 5))
-
-    # 1) Ensemble members (thin gray lines)
-    for rname, row in ens_sim.iterrows():
-        ax.plot(x, 10**row.values, color="0.7", linewidth=0.5, alpha=0.6)
-    if n_ens > 0:
-        ax.plot([], [], color="0.7", linewidth=0.5, alpha=0.6,
-                label=f"ensemble members (n={n_ens})")
-
-    # 2) Base realization (thick black line)
+    fig, axes = plt.subplots(2, 1, figsize=(14, 8), gridspec_kw={'height_ratios': [3, 1.3]})
+    ax = axes[0]
+    ax.plot(daily['date'], 10 ** daily['obsval'], color='C0', lw=0.4, alpha=0.4, label='observed daily')
+    q = ensemble_bands(ax, x, 10 ** ens_sim)
     if base_sim is not None:
-        ax.plot(x,base_sim,color="k",linewidth=1.0,label="base realization", zorder=10)
-
-    # 3) Observed values (thick blue line)
-    ax.plot(x,y_obs,color="C0",linewidth=1.0,label="observed", zorder=8)
-
-    # 4) ±1σ dashed blue lines
-    #ax.plot(x, y_hi, color="C0", linestyle="--", linewidth=0.5, alpha=0.8, label="+1σ")
-    #ax.plot(x,y_lo,color="C0",linestyle="--",linewidth=0.5,alpha=0.8,label="-1σ")
-
-    # Axes labels & title
-    ax.set_xlabel("Date")
-    ax.set_yscale("log")
-    ax.set_ylabel("Streamflow (m³/d) (log scale)")  # or cfs
-    ax.set_title(f"Streamflow group: {g}")
-
-    # Improve layout & legend
-    ax.legend(loc="best")
-    #ax.set_ylim(bottom=0)
+        ax.plot(x, 10 ** base_sim.values, 'k-', lw=1.2, label='base realization')
+    ax.plot(x[wt], y_obs[wt], 'o', ms=3, color='C0', label='observed target')
+    if (~wt).any():
+        ax.plot(x[~wt], y_obs[~wt], 'o', ms=3, mfc='none', mec='C0', label='observed target (zero weight)')
+    lo, hi = np.nanmin([q[0].min(), y_obs.min()]), np.nanmax([q[4].max(), y_obs.max()])
+    ax.set_yscale('log')
+    ax.set_ylim(lo / 1.5, hi * 1.5)
     ax.set_xlim(x.min(), x.max())
-    ax.margins(x=0)
-    fig.autofmt_xdate()
-    plt.tight_layout()
+    ax.set_ylabel('Streamflow (m³/d)')
+    ax.set_title(f'{gid} - {label}', loc='left')
+    ax.legend(loc='lower left', fontsize=8, ncol=4)
 
-    # Save
-    out_name = f"{g}_streamflow_ensemble.png"
-    out_path = plt_dir / out_name
-    fig.savefig(out_path, dpi=300)
+    # Bias panel
+    b = ens_sim - tgt['obsval'].values
+    axb = axes[1]
+    axb.axhline(0, color='k', lw=0.8)
+    axb.fill_between(x, b.quantile(.05).values, b.quantile(.95).values, color='0.85', lw=0)
+    axb.plot(x, b.median().values, '.', ms=3, color='C3')
+    axb.set_xlim(ax.get_xlim())
+    axb.set_ylabel('Sim - obs (log10)')
+    axb.set_title('Ensemble median bias per target (5-95% shaded)', loc='left', fontsize=10)
+
+    gx, gy = cell_xy(r, c)
+    gauge_locator(fig, [0.915, 0.62, 0.16, 0.30], gx, gy)
+    out = plt_dir / f'streamflow_{gid}_ensemble.png'
+    fig.savefig(out, dpi=300, bbox_inches='tight')
     plt.close(fig)
-
-    print(f"Saved {out_path}")
+    print(f'Saved {out}')
 
 #------------------------------------------------------------#
 # Volume groups
@@ -588,7 +601,7 @@ summary = {
     "max_abs_error": np.max(abs_res)
 }
 
-print("\nResidual Summary (Simulated − Observed Head Elevation)")
+print("\nResidual Summary (Simulated - Observed Head Elevation)")
 print("-----------------------------------------------------")
 for k, v in summary.items():
     if k == "n":
