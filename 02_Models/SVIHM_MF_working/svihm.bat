@@ -15,8 +15,10 @@ if errorlevel 1 exit /b 1
 cd preproc
 "%IES_PYTHON%" ..\Bin\RES2PAR_preproc.py
 if errorlevel 1 exit /b 1
+if exist ..\MODFLOW\SVIHM.upw del ..\MODFLOW\SVIHM.upw
 call ..\Bin\Texture2Par.exe svihm.t2p
 if errorlevel 1 exit /b 1
+if not exist ..\MODFLOW\SVIHM.upw exit /b 1
 if exist tcol_targets.csv (
     "%IES_PYTHON%" ..\Bin\TCOL.py svihm_KH.csv tcol_targets.csv --out tcol.out
     if errorlevel 1 exit /b 1

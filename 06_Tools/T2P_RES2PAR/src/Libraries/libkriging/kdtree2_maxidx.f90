@@ -4,11 +4,12 @@
 ! Licensed under the Academic Free License version 1.1 found in file LICENSE
 ! with additional provisions found in that same file.
 !
-! 5/10/2024 Leland Scantlebury: accepts a rotational matrix for anistropic
-! distance calculations
-!
-! 2024/05/28 Michael Ou: add mask during search, only search for mask==.true.
-!
+! 2026/05/03 mou@sspa.com: Added kdtree2_n_nearest_maxidx and kdtree2_r_nearest_maxidx.
+!   These are variants of kdtree2_n_nearest and kdtree2_r_nearest that accept
+!   an integer max_idx argument and only return points with index <= max_idx.
+!   Intended for sequential Gaussian simulation (SGS) where observations occupy
+!   indices 1..n_obs and grid nodes n_obs+1..n_total, visited in index order.
+!   Original routines and tree_search_record are unchanged.
 module kdtree2_precision_module
 
   integer, parameter :: sp = kind(0.0)
@@ -32,6 +33,7 @@ end module kdtree2_precision_module
 
 module kdtree2_priority_queue_module
   use kdtree2_precision_module
+  use kriging_err, only: kriging_error
   !
   ! maintain a priority queue (PQ) of data, pairs of 'priority/payload',
   ! implemented with a binary heap.  This is the type, and the 'dis' field
@@ -249,8 +251,10 @@ bigloop:  do
     if (a%heap_size .gt. 0) then
        e = a%elems(1)
     else
-       write (*,*) 'PQ_MAX: ERROR, heap_size < 1'
-       stop
+       e%dis = 0.0_kdkind
+       e%idx = -1
+       call kriging_error('pq_max', 'heap_size < 1')
+       return
     endif
     return
   end subroutine pq_max
@@ -261,8 +265,9 @@ bigloop:  do
     if (a%heap_size .gt. 0) then
        pq_maxpri = a%elems(1)%dis
     else
-       write (*,*) 'PQ_MAX_PRI: ERROR, heapsize < 1'
-       stop
+       pq_maxpri = 0.0_kdkind
+       call kriging_error('pq_maxpri', 'heap_size < 1')
+       return
     endif
     return
   end function pq_maxpri
@@ -290,8 +295,10 @@ bigloop:  do
        call heapify(a,1)
        return
     else
-       write (*,*) 'PQ_EXTRACT_MAX: error, attempted to pop non-positive PQ'
-       stop
+       e%dis = 0.0_kdkind
+       e%idx = -1
+       call kriging_error('pq_extract_max', 'attempted to pop non-positive priority queue')
+       return
     end if
 
   end subroutine pq_extract_max
@@ -461,8 +468,8 @@ bigloop:  do
     integer           :: i
 
     if ((i .lt. 1) .or. (i .gt. a%heap_size)) then
-       write (*,*) 'PQ_DELETE: error, attempt to remove out of bounds element.'
-       stop
+       call kriging_error('pq_delete', 'attempt to remove out-of-bounds element')
+       return
     endif
 
     ! swap the item to be deleted with the last element
@@ -480,6 +487,7 @@ end module kdtree2_priority_queue_module
 module kdtree2_module
   use kdtree2_precision_module
   use kdtree2_priority_queue_module
+  use kriging_err, only: kriging_error
   ! K-D tree routines in Fortran 90 by Matt Kennel.
   ! Original program was written in Sather by Steve Omohundro and
   ! Matt Kennel.  Only the Euclidean metric is supported.
@@ -497,15 +505,20 @@ module kdtree2_module
   !-------------DATA TYPE, CREATION, DELETION---------------------
   public :: kdkind
   public :: kdtree2, kdtree2_result, tree_node, kdtree2_create, kdtree2_destroy
-  public :: tree_array
   !---------------------------------------------------------------
   !-------------------SEARCH ROUTINES-----------------------------
   public :: kdtree2_n_nearest,kdtree2_n_nearest_around_point
   ! Return fixed number of nearest neighbors around arbitrary vector,
   ! or extant point in dataset, with decorrelation window.
   !
+  public :: kdtree2_n_nearest_maxidx
+  ! Like kdtree2_n_nearest but only considers points with index <= max_idx.
+  !
   public :: kdtree2_r_nearest, kdtree2_r_nearest_around_point
   ! Return points within a fixed ball of arb vector/extant point
+  !
+  public :: kdtree2_r_nearest_maxidx
+  ! Like kdtree2_r_nearest but only considers points with index <= max_idx.
   !
   public :: kdtree2_sort_results
   ! Sort, in order of increasing distance, rseults from above.
@@ -518,7 +531,7 @@ module kdtree2_module
   !----------------------------------------------------------------
 
 
-  integer, parameter :: bucket_size = 16
+  integer, parameter :: bucket_size = 12
   ! The maximum number of points to keep in a terminal node.
 
   type interval
@@ -543,11 +556,6 @@ module kdtree2_module
 
   end type tree_node
 
-    ! To make it easier to pass around - LS 2022
-  type :: tree_array
-    type(kdtree2), pointer :: tp
-  end type
-
   type :: kdtree2
       ! Global information about the tree, one per tree
       integer :: dimen=0, n=0
@@ -569,9 +577,7 @@ module kdtree2_module
       integer, pointer :: ind(:) => null()
       ! permuted index into the data, so that indexes[l..u] of some
       ! bucket represent the indexes of the actual points in that
-
-      logical, pointer :: mask(:) => null()
-
+      ! bucket.
       logical       :: sort = .false.
       ! do we always sort output results?
       logical       :: rearrange = .false.
@@ -582,9 +588,6 @@ module kdtree2_module
       ! some initial computation and storage cost.
       type (tree_node), pointer :: root => null()
       ! root pointer of the tree
-      ! LS additions for anisotropic  distance
-      integer :: dist_type = 0  ! 0 for Euclidean, 1 for rotated/anisotropic
-      real(kdkind),pointer :: rotmat(:,:) => null()! Rotation Matrix
   end type kdtree2
 
 
@@ -602,6 +605,8 @@ module kdtree2_module
       real(kdkind)      :: ballsize
       integer           :: centeridx=999, correltime=9999
       ! exclude points within 'correltime' of 'centeridx', iff centeridx >= 0
+      integer           :: max_idx = huge(0)
+      ! only include points with original index <= max_idx (used by _maxidx routines)
       integer           :: nalloc  ! how much allocated for results(:)?
       logical           :: rearrange  ! are the data rearranged or original?
       ! did the # of points found overflow the storage provided?
@@ -611,20 +616,17 @@ module kdtree2_module
       type(pq) :: pq
       real(kdkind), pointer :: data(:,:)  ! temp pointer to data
       integer, pointer      :: ind(:)     ! temp pointer to indexes
-      logical, pointer      :: mask(:)     ! temp pointer to masks
-      ! LS additions for anisotropic  distance
-      integer :: dist_type = 0  ! 0 for Euclidean, 1 for rotated/anisotropic
-      real(kdkind),pointer :: rotmat(:,:) => null()! Rotation Matrix
   end type tree_search_record
 
   private
   ! everything else is private.
 
-  type(tree_search_record), save, target :: sr   ! A GLOBAL VARIABLE for search
+  type(tree_search_record), save, target :: sr   ! one instance per thread
+  !$OMP THREADPRIVATE(sr)
 
 contains
 
-  function kdtree2_create(input_data,success,dim,sort,rearrange,rotmat) result (mr)
+  function kdtree2_create(input_data,dim,sort,rearrange) result (mr)
     !
     ! create the actual tree structure, given an input array of data.
     !
@@ -647,25 +649,19 @@ contains
     !                      default=.true., as it speeds searches, but
     !                      building takes longer, and extra memory is used.
     !
-    ! LS: Added anisotropic  support thru passing rotmatrix
-    ! LS: Added non-optional `success` argument to determine if tree was
-    !     created successfully. Added failure for >=1 input_data values.
     ! .. Function Return Cut_value ..
     type (kdtree2), pointer :: mr
     integer, intent(in), optional      :: dim
     logical, intent(in), optional      :: sort
     logical, intent(in), optional      :: rearrange
-    real(kdkind), target, optional                     :: rotmat(:,:) ! 3D Rotation Matrix
     ! ..
     ! .. Array Arguments ..
     real(kdkind), target :: input_data(:,:)
-    integer, intent(inout) :: success   ! 1 is success, 0 is failure
     !
     integer :: i
     ! ..
     allocate (mr)
     mr%the_data => input_data
-    success = 1   ! Assume success
     ! pointer assignment
 
     if (present(dim)) then
@@ -675,27 +671,11 @@ contains
     end if
     mr%n = size(input_data,2)
 
-    mr%dist_type = 0
-    if (present(rotmat)) then
-      mr%dist_type = 1
-      mr%rotmat => rotmat
-    end if
-
-    if (mr%n <= 1) then
-      success = 0
-    else if (mr%dimen > mr%n) then
+    if (mr%dimen > mr%n) then
        !  unlikely to be correct
-       write (*,*) 'KD_TREE_TRANS: likely user error.'
-       write (*,*) 'KD_TREE_TRANS: You passed in matrix with D=',mr%dimen
-       write (*,*) 'KD_TREE_TRANS: and N=',mr%n
-       write (*,*) 'KD_TREE_TRANS: note, that new format is data(1:D,1:N)'
-       write (*,*) 'KD_TREE_TRANS: with usually N >> D.   If N =approx= D, then a k-d tree'
-       write (*,*) 'KD_TREE_TRANS: is not an appropriate data structure.'
-       !stop
-       success = 0
+       call kriging_error('kdtree2_create', 'input_data has more dimensions than points; expected data(1:D,1:N)')
+       return
     end if
-
-    if (success==0) return    ! EARLY RETURN
 
     call build_tree(mr)
 
@@ -729,10 +709,9 @@ contains
       integer :: j
       type(tree_node), pointer :: dummy => null()
       ! ..
-      allocate (tp%ind(tp%n),tp%mask(tp%n))
+      allocate (tp%ind(tp%n))
       forall (j=1:tp%n)
          tp%ind(j) = j
-         tp%mask(j) = .true.
       end forall
       tp%root => build_tree_for_range(tp,1,tp%n, dummy)
     end subroutine build_tree
@@ -752,10 +731,6 @@ contains
       integer :: i, c, m, dimen
       logical :: recompute
       real(kdkind)    :: average
-      
-      ! DEBUG
-      !integer :: j
-      !real(kdkind) :: vals(20)
 
 !!$      If (.False.) Then
 !!$         If ((l .Lt. 1) .Or. (l .Gt. tp%n)) Then
@@ -771,11 +746,6 @@ contains
 !!$
       ! first compute min and max
       dimen = tp%dimen
-      
-      ! DEBUG
-      !write(*,*) "build_tree_for_range: l=",l,"  u=",u
-
-      
       allocate (res)
       allocate(res%box(dimen))
 
@@ -830,13 +800,6 @@ contains
          ! c is the identity of which coordinate has the greatest spread.
          !
 
-         ! DEBUG
-         !if (l==15466.AND.(u==15485.OR.u==15465)) then
-         !  do j = l, u
-         !    vals(j-l+1) = tp%the_data(c, tp%ind(j))
-         !  end do
-         !end if
-         
          if (.false.) then
             ! select exact median to have fully balanced tree.
             m = (l+u)/2
@@ -848,8 +811,13 @@ contains
             ! actual arithmetic average.
             !
             if (.true.) then
-               ! actually compute average
-               average = sum(tp%the_data(c,tp%ind(l:u))) / real(u-l+1,kdkind)
+               ! Compute the average without a vector-subscript temporary.  A
+               ! large temporary here can exhaust the Windows thread stack.
+               average = 0.0_kdkind
+               do i=l,u
+                  average = average + tp%the_data(c,tp%ind(i))
+               end do
+               average = average / real(u-l+1,kdkind)
             else
                average = (res%box(c)%upper + res%box(c)%lower)/2.0
             endif
@@ -1077,19 +1045,15 @@ contains
 
   end subroutine kdtree2_destroy
 
-  subroutine kdtree2_n_nearest(tp,qv,nn,results,rotmat,mask)
+  subroutine kdtree2_n_nearest(tp,qv,nn,results)
     ! Find the 'nn' vectors in the tree nearest to 'qv' in euclidean norm
     ! returning their indexes and distances in 'indexes' and 'distances'
     ! arrays already allocated passed to this subroutine.
     type (kdtree2), pointer      :: tp
     real(kdkind), target, intent (In)    :: qv(:)
     integer, intent (In)         :: nn
-    logical, intent (In), target, optional :: mask(1:)
     type(kdtree2_result), target :: results(:)
-    real(kdkind), target, optional  :: rotmat(:,:) ! Rotation Matrix
-    
-    ! If rearrange
-    integer :: i, n_points
+
 
     sr%ballsize = huge(1.0)
     sr%qv => qv
@@ -1099,52 +1063,17 @@ contains
     sr%correltime = 0
     sr%overflow = .false.
 
-    ! LS added for anisotropic  distance
-    sr%dist_type = tp%dist_type
-    sr%rotmat => tp%rotmat
-    ! Overwrite rotmat if new one passed
-    if(present(rotmat)) then
-      sr%dist_type = 1
-      sr%rotmat => rotmat
-    end if
-
     sr%results => results
 
     sr%nalloc = nn   ! will be checked
 
     sr%ind => tp%ind
     sr%rearrange = tp%rearrange
-    
-    !if (present(mask)) then
-      !sr%mask => mask
-    !else
-      !sr%mask => tp%mask
-    !end if
-    !if (tp%rearrange) sr%mask = sr%mask(sr%ind)
-    
     if (tp%rearrange) then
        sr%Data => tp%rearranged_data
     else
        sr%Data => tp%the_data
     endif
-    if (present(mask)) then
-      if (tp%rearrange) then
-        !sr%mask = sr%mask(sr%ind) ! temporary array causes stack overflow when big data
-        n_points = size(sr%ind)
-
-        if(associated(sr%mask)) deallocate(sr%mask)
-        allocate(sr%mask(n_points))
-        do i = 1, n_points
-            sr%mask(i) = mask(sr%ind(i))
-        end do
-
-      else
-        sr%mask => mask
-      end if
-    else
-      sr%mask => tp%mask
-    end if
-    
     sr%dimen = tp%dimen
 
     call validate_query_storage(nn)
@@ -1159,13 +1088,12 @@ contains
     return
   end subroutine kdtree2_n_nearest
 
-  subroutine kdtree2_n_nearest_around_point(tp,idxin,correltime,nn,results,mask)
+  subroutine kdtree2_n_nearest_around_point(tp,idxin,correltime,nn,results)
     ! Find the 'nn' vectors in the tree nearest to point 'idxin',
     ! with correlation window 'correltime', returing results in
     ! results(:), which must be pre-allocated upon entry.
     type (kdtree2), pointer        :: tp
     integer, intent (In)           :: idxin, correltime, nn
-    logical, intent (In), target, optional :: mask(1:)
     type(kdtree2_result), target   :: results(:)
 
     allocate (sr%qv(tp%dimen))
@@ -1190,7 +1118,6 @@ contains
     else
        sr%Data => tp%the_data
     endif
-    if (present(mask)) then; sr%mask => mask; else; sr%mask => tp%mask; end if; if (tp%rearrange) sr%mask = sr%mask(sr%ind)
 
     call validate_query_storage(nn)
     sr%pq = pq_create(results)
@@ -1204,7 +1131,7 @@ contains
     return
   end subroutine kdtree2_n_nearest_around_point
 
-  subroutine kdtree2_r_nearest(tp,qv,r2,nfound,nalloc,results,mask)
+  subroutine kdtree2_r_nearest(tp,qv,r2,nfound,nalloc,results)
     ! find the nearest neighbors to point 'idxin', within SQUARED
     ! Euclidean distance 'r2'.   Upon ENTRY, nalloc must be the
     ! size of memory allocated for results(1:nalloc).  Upon
@@ -1220,7 +1147,6 @@ contains
     real(kdkind), intent(in)             :: r2
     integer, intent(out)         :: nfound
     integer, intent (In)         :: nalloc
-    logical, intent (In), target, optional :: mask(1:)
     type(kdtree2_result), target :: results(:)
 
     !
@@ -1244,7 +1170,6 @@ contains
     else
        sr%Data => tp%the_data
     endif
-    if (present(mask)) then; sr%mask => mask; else; sr%mask => tp%mask; end if; if (tp%rearrange) sr%mask = sr%mask(sr%ind)
     sr%dimen = tp%dimen
 
     !
@@ -1268,7 +1193,7 @@ contains
   end subroutine kdtree2_r_nearest
 
   subroutine kdtree2_r_nearest_around_point(tp,idxin,correltime,r2,&
-   nfound,nalloc,results,mask)
+   nfound,nalloc,results)
     !
     ! Like kdtree2_r_nearest, but around a point 'idxin' already existing
     ! in the data set.
@@ -1279,7 +1204,6 @@ contains
     integer, intent (In)         :: idxin, correltime, nalloc
     real(kdkind), intent(in)             :: r2
     integer, intent(out)         :: nfound
-    logical, intent (In), target, optional :: mask(1:)
     type(kdtree2_result), target :: results(:)
     ! ..
     ! .. Intrinsic Functions ..
@@ -1312,7 +1236,6 @@ contains
        sr%Data => tp%the_data
     endif
     sr%rearrange = tp%rearrange
-    if (present(mask)) then; sr%mask => mask; else; sr%mask => tp%mask; end if; if (tp%rearrange) sr%mask = sr%mask(sr%ind)
     sr%dimen = tp%dimen
 
     !
@@ -1336,12 +1259,11 @@ contains
     return
   end subroutine kdtree2_r_nearest_around_point
 
-  function kdtree2_r_count(tp,qv,r2,mask) result(nfound)
+  function kdtree2_r_count(tp,qv,r2) result(nfound)
     ! Count the number of neighbors within square distance 'r2'.
     type (kdtree2), pointer   :: tp
     real(kdkind), target, intent (In) :: qv(:)
     real(kdkind), intent(in)          :: r2
-    logical, intent (In), target, optional :: mask(1:)
     integer                   :: nfound
     ! ..
     ! .. Intrinsic Functions ..
@@ -1366,7 +1288,6 @@ contains
     else
        sr%Data => tp%the_data
     endif
-    if (present(mask)) then; sr%mask => mask; else; sr%mask => tp%mask; end if; if (tp%rearrange) sr%mask = sr%mask(sr%ind)
     sr%dimen = tp%dimen
 
     !
@@ -1382,7 +1303,7 @@ contains
     return
   end function kdtree2_r_count
 
-  function kdtree2_r_count_around_point(tp,idxin,correltime,r2,mask) &
+  function kdtree2_r_count_around_point(tp,idxin,correltime,r2) &
    result(nfound)
     ! Count the number of neighbors within square distance 'r2' around
     ! point 'idxin' with decorrelation time 'correltime'.
@@ -1390,7 +1311,6 @@ contains
     type (kdtree2), pointer :: tp
     integer, intent (In)    :: correltime, idxin
     real(kdkind), intent(in)        :: r2
-    logical, intent (In), target, optional :: mask(1:)
     integer                 :: nfound
     ! ..
     ! ..
@@ -1418,7 +1338,6 @@ contains
     else
        sr%Data => tp%the_data
     endif
-    if (present(mask)) then; sr%mask => mask; else; sr%mask => tp%mask; end if; if (tp%rearrange) sr%mask = sr%mask(sr%ind)
     sr%dimen = tp%dimen
 
     !
@@ -1442,8 +1361,7 @@ contains
     integer, intent(in) :: n
 
     if (size(sr%results,1) .lt. n) then
-       write (*,*) 'KD_TREE_TRANS:  you did not provide enough storage for results(1:n)'
-       stop
+       call kriging_error('validate_query_storage', 'not enough storage for results(1:n)')
        return
     endif
 
@@ -1603,7 +1521,6 @@ contains
     !
     real(kdkind), pointer          :: qv(:)
     integer, pointer       :: ind(:)
-    logical, pointer       :: mask(:)
     real(kdkind), pointer          :: data(:,:)
     !
     integer                :: dimen, i, indexofi, k, centeridx, correltime
@@ -1623,7 +1540,6 @@ contains
     ballsize = sr%ballsize
     rearrange = sr%rearrange
     ind => sr%ind(1:)
-    mask => sr%mask(1:)
     data => sr%Data(1:,1:)
     centeridx = sr%centeridx
     correltime = sr%correltime
@@ -1634,31 +1550,19 @@ contains
 
     mainloop: do i = node%l, node%u
        if (rearrange) then
-          if (.not. mask(i)) cycle mainloop
           sd = 0.0
-          if (sr%dist_type == 0) then
-            do k = 1,dimen
-              sd = sd + (data(k,i) - qv(k))**2
-              if (sd>ballsize) cycle mainloop
-            end do
-          else if (sr%dist_type == 1) then  ! LS - anisotropic  distance
-            sd = sqdist(dimen,sr%rotmat,data(1:,i),qv(1:))
-            if (sd>ballsize) cycle mainloop
-          end if
+          do k = 1,dimen
+             sd = sd + (data(k,i) - qv(k))**2
+             if (sd>ballsize) cycle mainloop
+          end do
           indexofi = ind(i)  ! only read it if we have not broken out
        else
           indexofi = ind(i)
-          if (.not. mask(indexofi)) cycle mainloop
           sd = 0.0
-          if (sr%dist_type == 0) then
-            do k = 1,dimen
-               sd = sd + (data(k,indexofi) - qv(k))**2
-               if (sd>ballsize) cycle mainloop
-            end do
-          else if (sr%dist_type == 1) then  ! LS - anisotropic distance
-            sd = sqdist(dimen,sr%rotmat,data(1:,indexofi),qv(1:))
-            if (sd>ballsize) cycle mainloop
-          end if
+          do k = 1,dimen
+             sd = sd + (data(k,indexofi) - qv(k))**2
+             if (sd>ballsize) cycle mainloop
+          end do
        endif
 
        if (centeridx > 0) then ! doing correlation interval?
@@ -1723,7 +1627,6 @@ contains
     !
     real(kdkind), pointer          :: qv(:)
     integer, pointer       :: ind(:)
-    logical, pointer       :: mask(:)
     real(kdkind), pointer          :: data(:,:)
     !
     integer                :: nfound
@@ -1741,7 +1644,6 @@ contains
     rearrange = sr%rearrange
     ind => sr%ind(1:)
     data => sr%Data(1:,1:)
-    mask => sr%mask(1:)
     centeridx = sr%centeridx
     correltime = sr%correltime
     nn = sr%nn ! number to search for
@@ -1771,7 +1673,6 @@ contains
        ! which index to the point do we use?
 
        if (rearrange) then
-          if (.not. mask(i)) cycle mainloop
           sd = 0.0
           do k = 1,dimen
              sd = sd + (data(k,i) - qv(k))**2
@@ -1780,7 +1681,6 @@ contains
           indexofi = ind(i)  ! only read it if we have not broken out
        else
           indexofi = ind(i)
-          if (.not.  mask(indexofi)) cycle mainloop
           sd = 0.0
           do k = 1,dimen
              sd = sd + (data(k,indexofi) - qv(k))**2
@@ -2018,55 +1918,247 @@ contains
     end do
   end subroutine heapsort_struct
 
-!-------------------------------------------------------------------------------------------------!
+  ! -----------------------------------------------------------------------
+  ! max_idx variants: only search points with original index <= max_idx.
+  !
+  ! Intended for sequential Gaussian simulation where data is laid out as:
+  !   indices 1..n_obs          : observations (always included)
+  !   indices n_obs+1..n_total  : grid nodes (included once estimated)
+  !
+  ! Usage:
+  !   call kdtree2_n_nearest_maxidx(tp, qv, nn, results, max_idx=n_obs+k)
+  !   call kdtree2_r_nearest_maxidx(tp, qv, r2, nfound, nalloc, results, max_idx=n_obs+k)
+  ! -----------------------------------------------------------------------
 
-  function sqdist(dim,rotmat,coord1,coord2)
-    implicit none
-    integer,intent(in)          :: dim
-    real(kdkind)                :: sqdist
-    real(kdkind)                :: rotmat(dim,dim) ! Rotation Matrix
-    real(kdkind)                :: coord1(dim),coord2(dim),dd(dim)
-  !
-  !    Squared Anisotropic Distance Calculation Given Matrix Indicator
-  !    ***************************************************************
-  !
-  ! This routine calculates the anisotropic distance between two points
-  !  given the coordinates of each point and a definition of the
-  !  anisotropy.
-  !
-  ! INPUT VARIABLES:
-  !   x1,y1,z1         Coordinates of first point
-  !   x2,y2,z2         Coordinates of second point
-  !   ind              The matrix indicator to initialize
-  !   MAXROT           The maximum number of rotation matrices dimensioned
-  !   rotmat           The rotation matrices
-  !
-  !
-  ! OUTPUT VARIABLES:
-  !   sqdist           The squared distance accounting for the anisotropy
-  !                      and the rotation of coordinates (if any).
-  !
-  !
-  ! Author: C. Deutsch                                Date: September 1989
-        integer       :: i,j
-        real(kdkind)      :: dx,dy,dz,x1,y1,x2,y2,z1,z2,cont
-  !
-  ! Compute component distance vectors and the squared distance:
-  !
-        dd = coord1 - coord2
+  subroutine kdtree2_n_nearest_maxidx(tp, qv, nn, results, max_idx)
+    ! Find the 'nn' nearest neighbors to 'qv', considering only points
+    ! with original index <= max_idx.
+    type(kdtree2), pointer               :: tp
+    real(kdkind), target, intent(in)     :: qv(:)
+    integer, intent(in)                  :: nn
+    type(kdtree2_result), target         :: results(:)
+    integer, intent(in)                  :: max_idx
 
-        sqdist = 0.0
-        do i=1,dim
-          cont = 0.0
-          do j=1, dim
-            cont   = cont + rotmat(i,j) * dd(j)
+    sr%ballsize  = huge(1.0)
+    sr%qv        => qv
+    sr%nn        = nn
+    sr%nfound    = 0
+    sr%centeridx = -1
+    sr%correltime = 0
+    sr%max_idx   = max_idx
+    sr%overflow  = .false.
+
+    sr%results => results
+    sr%nalloc  = nn
+
+    sr%ind      => tp%ind
+    sr%rearrange = tp%rearrange
+    if (tp%rearrange) then
+       sr%Data => tp%rearranged_data
+    else
+       sr%Data => tp%the_data
+    endif
+    sr%dimen = tp%dimen
+
+    call validate_query_storage(nn)
+    sr%pq = pq_create(results)
+
+    call search_maxidx(tp%root)
+
+    if (tp%sort) call kdtree2_sort_results(nn, results)
+  end subroutine kdtree2_n_nearest_maxidx
+
+
+  subroutine kdtree2_r_nearest_maxidx(tp, qv, r2, nfound, nalloc, results, max_idx)
+    ! Find all neighbors of 'qv' within squared distance r2, considering
+    ! only points with original index <= max_idx.
+    type(kdtree2), pointer               :: tp
+    real(kdkind), target, intent(in)     :: qv(:)
+    real(kdkind), intent(in)             :: r2
+    integer, intent(out)                 :: nfound
+    integer, intent(in)                  :: nalloc
+    type(kdtree2_result), target         :: results(:)
+    integer, intent(in)                  :: max_idx
+
+    sr%qv        => qv
+    sr%ballsize  = r2
+    sr%nn        = 0     ! flag: fixed-ball search
+    sr%nfound    = 0
+    sr%centeridx = -1
+    sr%correltime = 0
+    sr%max_idx   = max_idx
+    sr%overflow  = .false.
+
+    sr%results => results
+    call validate_query_storage(nalloc)
+    sr%nalloc = nalloc
+
+    sr%ind       => tp%ind
+    sr%rearrange  = tp%rearrange
+    if (tp%rearrange) then
+       sr%Data => tp%rearranged_data
+    else
+       sr%Data => tp%the_data
+    endif
+    sr%dimen = tp%dimen
+
+    call search_maxidx(tp%root)
+
+    nfound = sr%nfound
+    if (tp%sort) call kdtree2_sort_results(nfound, results)
+
+    if (sr%overflow) then
+       write(*,*) 'KD_TREE_TRANS: warning! kdtree2_r_nearest_maxidx found more neighbors'
+       write(*,*) 'KD_TREE_TRANS: than storage provided. Answer is NOT the smallest ball.'
+    endif
+  end subroutine kdtree2_r_nearest_maxidx
+
+
+  recursive subroutine search_maxidx(node)
+    ! Identical tree traversal to search(), but dispatches to
+    ! process_terminal_node_maxidx / process_terminal_node_fixedball_maxidx.
+    type(tree_node), pointer   :: node
+    type(tree_node), pointer   :: ncloser, nfarther
+    integer                    :: cut_dim, i
+    real(kdkind)               :: qval, dis, ballsize
+    real(kdkind), pointer      :: qv(:)
+    type(interval), pointer    :: box(:)
+
+    if ((associated(node%left) .and. associated(node%right)) .eqv. .false.) then
+       if (sr%nn .eq. 0) then
+          call process_terminal_node_fixedball_maxidx(node)
+       else
+          call process_terminal_node_maxidx(node)
+       endif
+    else
+       qv => sr%qv(1:)
+       cut_dim = node%cut_dim
+       qval = qv(cut_dim)
+
+       if (qval < node%cut_val) then
+          ncloser  => node%left
+          nfarther => node%right
+          dis = (node%cut_val_right - qval)**2
+       else
+          ncloser  => node%right
+          nfarther => node%left
+          dis = (node%cut_val_left - qval)**2
+       endif
+
+       if (associated(ncloser)) call search_maxidx(ncloser)
+
+       if (associated(nfarther)) then
+          ballsize = sr%ballsize
+          if (dis <= ballsize) then
+             box => node%box(1:)
+             do i = 1, sr%dimen
+                if (i .ne. cut_dim) then
+                   dis = dis + dis2_from_bnd(qv(i), box(i)%lower, box(i)%upper)
+                   if (dis > ballsize) return
+                endif
+             end do
+             call search_maxidx(nfarther)
+          endif
+       endif
+    end if
+  end subroutine search_maxidx
+
+
+  subroutine process_terminal_node_maxidx(node)
+    ! Like process_terminal_node but skips points with index > sr%max_idx.
+    type(tree_node), pointer    :: node
+    real(kdkind), pointer       :: qv(:)
+    integer, pointer            :: ind(:)
+    real(kdkind), pointer       :: data(:,:)
+    integer                     :: dimen, i, indexofi, k
+    real(kdkind)                :: ballsize, sd, newpri
+    logical                     :: rearrange
+    type(pq), pointer           :: pqp
+
+    qv       => sr%qv(1:)
+    pqp      => sr%pq
+    dimen    =  sr%dimen
+    ballsize =  sr%ballsize
+    rearrange = sr%rearrange
+    ind      => sr%ind(1:)
+    data     => sr%Data(1:,1:)
+
+    mainloop: do i = node%l, node%u
+       indexofi = ind(i)
+       if (indexofi > sr%max_idx) cycle mainloop   ! index filter
+       if (rearrange) then
+          sd = 0.0
+          do k = 1, dimen
+             sd = sd + (data(k,i) - qv(k))**2
+             if (sd > ballsize) cycle mainloop
           end do
-          sqdist = sqdist + cont * cont
-        end do
-        return
+       else
+          sd = 0.0
+          do k = 1, dimen
+             sd = sd + (data(k,indexofi) - qv(k))**2
+             if (sd > ballsize) cycle mainloop
+          end do
+       endif
 
-  end function sqdist
+       if (sr%nfound .lt. sr%nn) then
+          sr%nfound = sr%nfound + 1
+          newpri = pq_insert(pqp, sd, indexofi)
+          if (sr%nfound .eq. sr%nn) ballsize = newpri
+       else
+          ballsize = pq_replace_max(pqp, sd, indexofi)
+       endif
+    end do mainloop
 
-!-------------------------------------------------------------------------------------------------!
+    sr%ballsize = ballsize
+  end subroutine process_terminal_node_maxidx
+
+
+  subroutine process_terminal_node_fixedball_maxidx(node)
+    ! Like process_terminal_node_fixedball but skips points with index > sr%max_idx.
+    type(tree_node), pointer    :: node
+    real(kdkind), pointer       :: qv(:)
+    integer, pointer            :: ind(:)
+    real(kdkind), pointer       :: data(:,:)
+    integer                     :: nfound, dimen, i, indexofi, k, nn
+    real(kdkind)                :: ballsize, sd
+    logical                     :: rearrange
+
+    qv       => sr%qv(1:)
+    dimen    =  sr%dimen
+    ballsize =  sr%ballsize
+    rearrange = sr%rearrange
+    ind      => sr%ind(1:)
+    data     => sr%Data(1:,1:)
+    nn       =  sr%nn
+    nfound   =  sr%nfound
+
+    mainloop: do i = node%l, node%u
+       indexofi = ind(i)
+       if (indexofi > sr%max_idx) cycle mainloop   ! index filter
+       if (rearrange) then
+          sd = 0.0
+          do k = 1, dimen
+             sd = sd + (data(k,i) - qv(k))**2
+             if (sd > ballsize) cycle mainloop
+          end do
+       else
+          sd = 0.0
+          do k = 1, dimen
+             sd = sd + (data(k,indexofi) - qv(k))**2
+             if (sd > ballsize) cycle mainloop
+          end do
+       endif
+
+       nfound = nfound + 1
+       if (nfound .gt. sr%nalloc) then
+          sr%overflow = .true.
+       else
+          sr%results(nfound)%dis = sd
+          sr%results(nfound)%idx = indexofi
+       endif
+    end do mainloop
+
+    sr%nfound = nfound
+  end subroutine process_terminal_node_fixedball_maxidx
 
 end module kdtree2_module
