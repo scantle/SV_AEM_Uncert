@@ -36,7 +36,7 @@ BEGIN PREPROC
   MODE  RES2TEXTURE
   CLASS logrho
   SCALE_FILE interp_tex_dists.csv
-  MULT_FILE kv_mult.csv
+  MULT_FILE ersd_mult.csv
 END PREPROC
  
 BEGIN DATASET

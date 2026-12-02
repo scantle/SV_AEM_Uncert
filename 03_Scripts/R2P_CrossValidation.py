@@ -25,7 +25,7 @@ t2p_path = paths.BIN_DIR / 'Texture2Par.exe'
 run_dir = paths.RUNS_DIR / 'r2p_cv_runs'
 run_dir.mkdir(parents=True, exist_ok=True)
 
-t2p_files = ['interp_tex_dists.csv', 'kv_mult.csv','SVIHM_TEMPLATE.upw']
+t2p_files = ['interp_tex_dists.csv', 'ersd_mult.csv','SVIHM_TEMPLATE.upw']
 
 classes = ['logrho']
 textures = ['Fine', 'Mixed_Fine','Sand', 'Mixed_Coarse', 'Very_Coarse']

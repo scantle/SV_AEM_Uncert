@@ -2,9 +2,25 @@ ptf $
 * parameter data
 KminFF1 = $ KminFF1          $
 KminMF1 = KminFF1 * $ KminMF1_M       $
-KminSC1 = KminMF1 * $ KminSC1_M       $
+KminSC1 = $ KminSC1          $
 KminMC1 = KminSC1 * $ KminMC1_M       $
 KminVC1 = KminMC1 * $ KminVC1_M       $
+KminFFe = $ KminFFe          $
+KminMFe = KminFFe * $ KminMFe_M       $
+KminSCe = $ KminSCe          $
+KminMCe = KminSCe * $ KminMCe_M       $
+KminVCe = KminMCe * $ KminVCe_M       $
+KminFFw = $ KminFFw          $
+KminMFw = KminFFw * $ KminMFw_M       $
+KminSCw = $ KminSCw          $
+KminMCw = KminSCw * $ KminMCw_M       $
+KminVCw = KminMCw * $ KminVCw_M       $
+zkq = $ zkq             $
+KminFFq = KminFF1 * zkq
+KminMFq = KminMF1 * zkq
+KminSCq = KminSC1 * zkq
+KminMCq = KminMC1 * zkq
+KminVCq = KminVC1 * zkq
 AnisoVC1 = $ AnisoVC1        $
 AnisoMC1 = AnisoVC1 * $ AnisoMC1_M     $
 AnisoSC1 = AnisoMC1 * $ AnisoSC1_M     $
@@ -27,5 +43,20 @@ KmaxMF1 = KminMF1 * 1.0
 KmaxSC1 = KminSC1 * 1.0
 KmaxMC1 = KminMC1 * 1.0
 KmaxVC1 = KminVC1 * 1.0
+KmaxFFe = KminFFe * 1.0
+KmaxMFe = KminMFe * 1.0
+KmaxSCe = KminSCe * 1.0
+KmaxMCe = KminMCe * 1.0
+KmaxVCe = KminVCe * 1.0
+KmaxFFw = KminFFw * 1.0
+KmaxMFw = KminMFw * 1.0
+KmaxSCw = KminSCw * 1.0
+KmaxMCw = KminMCw * 1.0
+KmaxVCw = KminVCw * 1.0
+KmaxFFq = KminFFq * 1.0
+KmaxMFq = KminMFq * 1.0
+KmaxSCq = KminSCq * 1.0
+KmaxMCq = KminMCq * 1.0
+KmaxVCq = KminVCq * 1.0
 * template and model input files
 ..\svihmt2p.tpl .\preproc\svihm.t2p

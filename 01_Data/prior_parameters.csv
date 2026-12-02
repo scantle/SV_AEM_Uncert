@@ -1,35 +1,35 @@
 parnme,pargp,center,transform,sd,hard_lo,hard_hi,scale,offset,source
-kminff1,k,0.24,log,0.5,0.0001,10,1.0,0.0,Scantlebury & Harter (2026) texture table
-kminmf1_m,k_m,26.6667,log,0.3,1.0,100,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps texture order
-kminsc1_m,k_m,5.27813,log,0.3,1.0,100,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps texture order
-kminmc1_m,k_m,1,log,0.3,,100,1.0,0.0,Scantlebury & Harter (2026) texture table (MC = VC = SC); no ordering limit since centred on 1
-kminvc1_m,k_m,1,log,0.3,,100,1.0,0.0,Scantlebury & Harter (2026) texture table (MC = VC = SC); no ordering limit since centred on 1
-anisovc1,aniso,3.27852,log,0.2,1.0,10,1.0,0.0,Scantlebury & Harter (2026) texture table
-anisomc1_m,aniso_m,2.51334,log,0.2,1.0,20,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
-anisosc1_m,aniso_m,1.08815,log,0.2,1.0,20,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
-anisomf1_m,aniso_m,1.08725,log,0.2,1.0,20,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
-anisoff1_m,aniso_m,1.13259,log,0.2,1.0,20,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
-ssff1,ss,0.000224,log,0.5,1e-05,0.01,1.0,0.0,Scantlebury & Harter (2026) texture table
-ssmf1_m,ss_m,0.761352,log,0.2,0.1,1.0,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
-sssc1_m,ss_m,0.570784,log,0.2,0.1,1.0,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
-ssmc1_m,ss_m,0.461042,log,0.2,0.1,1.0,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
-ssvc1_m,ss_m,0.457695,log,0.2,0.1,1.0,1.0,0.0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
-sysc1,sy,0.25,log,0.08,0.1,0.4,1.0,0.0,Scantlebury & Harter (2026) texture table
-symf1_m,sy_m,0.119751,log,0.15,0.01,1.5,1.0,0.0,Scantlebury & Harter (2026) texture table
-syff1_m,sy_m,0.788847,log,0.15,0.01,1.5,1.0,0.0,Scantlebury & Harter (2026) texture table
-symc1_m,sy_m,0.800298,log,0.15,0.01,1.5,1.0,0.0,Scantlebury & Harter (2026) texture table
-syvc1_m,sy_m,0.193089,log,0.15,0.01,1.5,1.0,0.0,Scantlebury & Harter (2026) texture table
+kminff1,k,0.3,log,0.3,0.0001,10,1,0,"Leland 2026-11-24: lens package, 70% clay at 1e-3 + 30% silty sand at 1 m/d (S&H FF 0.24)"
+kminmf1_m,k_m,21.3333,log,0.3,1,,1,0,Scantlebury & Harter (2026) texture table (MF 6.4 m/d); MF/FF <= 100 as a draw filter in 06
+kminsc1,k,30,log,0.3,,,1,0,"Leland 2026-11-24: medium sand, Mack (1958) flood-plain bulk yields; independent of MF (MF < SC draw filter in 06)"
+kminmc1_m,k_m,1.5,log,0.3,,100,1,0,"Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+kminvc1_m,k_m,1.5,log,0.3,,100,1,0,"Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+anisovc1,aniso,3.27852,log,0.1614,1,10,1,0,Scantlebury & Harter (2026) texture table
+anisomc1_m,aniso_m,2.51334,log,0.1334,1,20,1,0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
+anisosc1_m,aniso_m,1.08815,log,0.0122,1,20,1,0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
+anisomf1_m,aniso_m,1.08725,log,0.0121,1,20,1,0,Scantlebury & Harter (2026) texture table; ratio >= 1 keeps order
+anisoff1_m,aniso_m,2,log,0.2,0.5,8,1,0,"Leland 2026-11-24: lens package, FF anisotropy ~20 (10-50); no ordering limit"
+ssff1,ss,0.000224,log,0.4501,1e-05,0.01,1,0,Scantlebury & Harter (2026) texture table
+ssmf1_m,ss_m,0.761352,log,0.0395,0.1,1,1,0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
+sssc1_m,ss_m,0.570784,log,0.0812,0.1,1,1,0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
+ssmc1_m,ss_m,0.461042,log,0.1121,0.1,1,1,0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
+ssvc1_m,ss_m,0.457695,log,0.1131,0.1,1,1,0,Scantlebury & Harter (2026) texture table; ratio <= 1 keeps order
+sysc1,sy,0.25,log,0.068,0.1,0.4,1,0,Scantlebury & Harter (2026) texture table
+symf1_m,sy_m,0.32,log,0.15,0.01,1.5,1,0,"Leland 2026-11-24: MF Sy 0.08, Mack (1958) ~10% for fine sand / sand-clay"
+syff1_m,sy_m,0.625,log,0.1267,0.01,1.5,1,0,"Leland 2026-11-24: FF Sy 0.05, lens package (0.7 x 0.03 + 0.3 x 0.10)"
+symc1_m,sy_m,0.800298,log,0.0909,0.01,1.5,1,0,Scantlebury & Harter (2026) texture table
+syvc1_m,sy_m,0.193089,log,0.2968,0.01,1.5,1,0,"Scantlebury & Harter (2026) texture table (VC Sy 0.039, Mack 1958 clay-and-gravel); sd widened so tailings Sy is within 3 sd"
 khp1,plp,75.0,none,8.0,25,100,0.01,0.0,judgement: Kh toward arithmetic (p=0.75); pre-IES value 93
-kvp1,plp,62.0,none,12.0,15,100,-0.01,0.0,pre-IES starting value (commit 4342385); p=-0.62 (geometric to harmonic)
-ie_flood,irreff,0.65,log,0.1,0.5,0.8,1.0,0.0,"mid of advisor bounds; lumped, data-based, may exceed 1"
-ie_wl_pas,irreff,0.9,log,0.1,0.8,1.0,1.0,0.0,"mid of advisor bounds; lumped, data-based, may exceed 1"
-ie_cp_pas,irreff,0.9,log,0.1,0.8,1.0,1.0,0.0,"mid of advisor bounds; lumped, data-based, may exceed 1"
-ie_wl_grn,irreff,1.1,log,0.1,1.0,1.2,1.0,0.0,"mid of advisor bounds; lumped, data-based, may exceed 1"
-ie_cp_grn,irreff,1.1,log,0.1,1.0,1.2,1.0,0.0,"mid of advisor bounds; lumped, data-based, may exceed 1"
-kcm_alf,kvm,1.0,log,0.1,0.9,1.1,1.0,0.0,"Kc multiplier, bounds as before"
-kcm_grn,kvm,1.0,log,0.1,0.9,1.1,1.0,0.0,"Kc multiplier, bounds as before"
-kcm_pas,kvm,1.0,log,0.1,0.9,1.1,1.0,0.0,"Kc multiplier, bounds as before"
-kcm_nat,kvm,1.0,log,0.1,0.9,1.1,1.0,0.0,"Kc multiplier, bounds as before"
+kvp1,plp,50,none,15,0,100,-0.01,0,"judgement: p = -0.5, midpoint of geometric (0) and harmonic (-1)"
+ie_flood,irreff,0.65,log,0.0301,0.5,0.8,1,0,"mid of advisor bounds; lumped, data-based, may exceed 1"
+ie_wl_pas,irreff,0.9,log,0.0153,0.8,1,1,0,"mid of advisor bounds; lumped, data-based, may exceed 1"
+ie_cp_pas,irreff,0.9,log,0.0153,0.8,1,1,0,"mid of advisor bounds; lumped, data-based, may exceed 1"
+ie_wl_grn,irreff,1.1,log,0.0126,1,1.2,1,0,"mid of advisor bounds; lumped, data-based, may exceed 1"
+ie_cp_grn,irreff,1.1,log,0.0126,1,1.2,1,0,"mid of advisor bounds; lumped, data-based, may exceed 1"
+kcm_alf,kvm,1,log,0.035,,,1,0,"Leland 2026-11-24: Kc multiplier, ordinary Kc uncertainty (about +/-8%)"
+kcm_grn,kvm,1,log,0.035,,,1,0,"Leland 2026-11-24: Kc multiplier, ordinary Kc uncertainty (about +/-8%)"
+kcm_pas,kvm,1,log,0.035,,,1,0,"Leland 2026-11-24: Kc multiplier, ordinary Kc uncertainty (about +/-8%)"
+kcm_nat,kvm,1,log,0.035,,,1,0,"Leland 2026-11-24: Kc multiplier, ordinary Kc uncertainty (about +/-8%)"
 rdm_grn,rdm,1.0,log,0.1,0.5,2.0,1.0,0.0,"root depth multiplier, bounds as before"
 rdm_pas,rdm,1.0,log,0.1,0.5,2.0,1.0,0.0,"root depth multiplier, bounds as before"
 rdm_nat,rdm,1.0,log,0.1,0.5,2.0,1.0,0.0,"root depth multiplier, bounds as before"
@@ -63,68 +63,89 @@ sbcm27,msfr,1.0,log,0.2,,,1.0,0.0,streambed K multiplier on cell Kv
 sbcm28,msfr,1.0,log,0.2,,,1.0,0.0,streambed K multiplier on cell Kv
 sbcm29,msfr,1.0,log,0.2,,,1.0,0.0,streambed K multiplier on cell Kv
 sbcm30,msfr,1.0,log,0.2,,,1.0,0.0,streambed K multiplier on cell Kv
-str_mult_wildcat,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_mcc_main,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_mcc_branch,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_miners,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_french,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_clark,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_etna,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_hearts,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_shell,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_hamlin,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_johnson,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_crystal,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_patterson,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_kidder,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_moffett,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_mcadams,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_indian,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_rattlesnake,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_mill,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_shackleford,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_sniktaw,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-str_mult_patternson,str_mult,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-05: centred on 1, ungauged streams"
-catch_mult_01,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_02,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_03,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_04,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_05,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_06,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_07,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_08,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_09,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_10,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_11,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_12,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_13,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_14,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_15,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_16,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_17,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_18,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_19,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_20,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_21,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_22,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_23,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_24,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_25,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_26,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_27,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_28,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_29,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_30,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_31,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_32,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_33,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_34,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_35,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_36,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_37,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_38,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_39,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_40,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_41,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_42,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
-catch_mult_43,catch_mult,0.9,log,0.15,,,1.0,0.0,"Leland 2026-11-05: MFR start 0.9, not data-based"
+str_mult_miners,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_french,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_etna,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_johnson,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_crystal,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_patterson,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_kidder,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_moffett,str_mult,1.0,log,0.25,,,1.0,0.0,"Leland 2026-11-20: outlier vs regression (6.8x annual), wide prior"
+str_mult_mill,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_shackleford,str_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1, ungauged streams; common error carried by str_g_wet/dry"
+str_mult_scott,str_mult_gauged,1.0,log,0.05,,,1.0,0.0,"Leland 2026-11-20: gauged (East Fork), tight prior"
+str_mult_sfork,str_mult_gauged,1.0,log,0.05,,,1.0,0.0,"Leland 2026-11-20: gauged (South Fork), tight prior"
+str_mult_sugar,str_mult_gauged,1.0,log,0.05,,,1.0,0.0,"Leland 2026-11-20: gauged (Sugar), tight prior"
+str_mult_west,str_mult_lumped,1.0,log,0.20,,,1.0,0.0,"Leland 2026-11-20: lumped watershed-model-only streams, west (Wildcat, Clark)"
+str_mult_east,str_mult_lumped,1.0,log,0.20,,,1.0,0.0,"Leland 2026-11-20: lumped watershed-model-only streams, east (McConaughy x2, Heartstrand, Shell, Hamlin)"
+str_mult_north,str_mult_lumped,1.0,log,0.20,,,1.0,0.0,"Leland 2026-11-20: lumped watershed-model-only streams, north (McAdams, Indian, Rattlesnake, Sniktaw, Patterson N)"
+str_g_wet,str_g,1.0,log,0.12,,,1.0,0.0,"Leland 2026-11-20: global inflow multiplier Nov-Apr"
+str_g_dry,str_g,1.0,log,0.15,,,1.0,0.0,"Leland 2026-11-20: global inflow multiplier Jul-Oct"
+mfr_east,mfr_dom,1,log,0.212,,,1,0,"Leland 2026-11-24: MFR domain multiplier (catchments by location, SWBM/mfr_domains.csv), equicorrelated 0.5 in 06"
+mfr_west,mfr_dom,1,log,0.212,,,1,0,"Leland 2026-11-24: MFR domain multiplier (catchments by location, SWBM/mfr_domains.csv), equicorrelated 0.5 in 06"
+mfr_quartz,mfr_dom,1,log,0.212,,,1,0,"Leland 2026-11-24: MFR domain multiplier (catchments by location, SWBM/mfr_domains.csv), equicorrelated 0.5 in 06"
+mfr_north,mfr_dom,1,log,0.212,,,1,0,"Leland 2026-11-24: MFR domain multiplier (catchments by location, SWBM/mfr_domains.csv), equicorrelated 0.5 in 06"
+catch_mult_01,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_02,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_03,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_04,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_05,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_06,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_07,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_08,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_09,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_10,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_11,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_12,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_13,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_14,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_15,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_16,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_17,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_18,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_19,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_20,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_21,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_22,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_23,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_24,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_25,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_26,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_27,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_28,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_29,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_30,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_31,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_32,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_33,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_34,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_35,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_36,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_37,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_38,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_39,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_40,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_41,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_42,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+catch_mult_43,catch_mult,1,log,0.1,,,1,0,"Leland 2026-11-24: centred on 1 (watershed-model neutral), within-domain spread"
+kminffe,k,0.3,log,0.3,0.0001,10,1,0,"Zone E (Tolley 6, 8, 9) chain, correlated with the global chain in 06; Leland 2026-11-24: lens package, 70% clay at 1e-3 + 30% silty sand at 1 m/d (S&H FF 0.24)"
+kminmfe_m,k_m,21.3333,log,0.3,1,,1,0,"Zone E (Tolley 6, 8, 9) chain, correlated with the global chain in 06; Scantlebury & Harter (2026) texture table (MF 6.4 m/d); MF/FF <= 100 as a draw filter in 06"
+kminsce,k,30,log,0.3,,,1,0,"Zone E (Tolley 6, 8, 9) chain, correlated with the global chain in 06; Leland 2026-11-24: medium sand, Mack (1958) flood-plain bulk yields; independent of MF (MF < SC draw filter in 06)"
+kminmce_m,k_m,1.5,log,0.3,,100,1,0,"Zone E (Tolley 6, 8, 9) chain, correlated with the global chain in 06; Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+kminvce_m,k_m,1.5,log,0.3,,100,1,0,"Zone E (Tolley 6, 8, 9) chain, correlated with the global chain in 06; Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+kminffw,k,0.3,log,0.3,0.0001,10,1,0,"Zone W (Tolley 2, 3) chain, correlated with the global chain in 06; Leland 2026-11-24: lens package, 70% clay at 1e-3 + 30% silty sand at 1 m/d (S&H FF 0.24)"
+kminmfw_m,k_m,21.3333,log,0.3,1,,1,0,"Zone W (Tolley 2, 3) chain, correlated with the global chain in 06; Scantlebury & Harter (2026) texture table (MF 6.4 m/d); MF/FF <= 100 as a draw filter in 06"
+kminscw,k,30,log,0.3,,,1,0,"Zone W (Tolley 2, 3) chain, correlated with the global chain in 06; Leland 2026-11-24: medium sand, Mack (1958) flood-plain bulk yields; independent of MF (MF < SC draw filter in 06)"
+kminmcw_m,k_m,1.5,log,0.3,,100,1,0,"Zone W (Tolley 2, 3) chain, correlated with the global chain in 06; Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+kminvcw_m,k_m,1.5,log,0.3,,100,1,0,"Zone W (Tolley 2, 3) chain, correlated with the global chain in 06; Leland 2026-11-24: 1.5x step on the previous texture (sand -> gravel -> boulders, Mack 1958, Tolley 2019); no ordering limit"
+zkq,zonek,1,log,0.2,0.1,10,1,0,Quartz Valley (Tolley 4) multiplier on the global K chain
+dummy01,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy02,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy03,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy04,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy05,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy06,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy07,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy08,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy09,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check
+dummy10,dummy,0,none,1,-3,3,1,0,Leland 2026-11-24: not read by the model; no-information floor for the learning check

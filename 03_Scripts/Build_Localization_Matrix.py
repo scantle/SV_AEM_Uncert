@@ -1,515 +1,316 @@
+"""
+Localizer for PEST++ IES. Rows are the nonzero-weight obs and columns the adjustable pars of the pst 06 builds, so 06
+calls build_localizer() after the weights are set and before the manifest is written.
+
+Run on its own to check an existing build (writes the matrix only if an output file is given):
+    pixi run python 03_Scripts/Build_Localization_Matrix.py [build dir] [localizer.jcb]
+
+Rules
+  - Quartz heads (ppzones zone 4) and all SCK rows update only Quartz parameters: Quartz ersd_mult and scale_shift
+    PPs, zkq, Quartz sbcm, Quartz catch_mult and mfr_quartz. str_mult_mill/shackleford are updated only by SCK
+    Nov-Jun and FJ rows.
+  - Other point obs (heads, pumping reduction cells, TCOL) update ersd_mult PPs within R_ERSD, scale_shift PPs within
+    R_SCALE, lshift within R_LSHIFT, the K chains whose zone is within R_CHAIN, the catch_mult and mfr of their own
+    MFR domain, and the remaining non-Quartz globals.
+  - BY and AS update the K chains, the globals, scale_shift and the inflow/streambed/MFR parameters upstream of the
+    gauge. FJ updates everything except ersd_mult and lshift. No BY/AS/FJ row updates ersd_mult.
+  - tex_dip updates the ladder only. Dummies are open to every row.
+"""
+import re
+import sys
 import numpy as np
 import pandas as pd
-import glob
-import os
-import geopandas as gpd
-from shapely.geometry import Point
-from collections import defaultdict
-from math import sqrt
 import pyemu
-from sklearn.neighbors import KDTree
+import flopy
+from scipy.spatial import cKDTree
 from pathlib import Path
 import project_paths as paths
-from tqdm import tqdm
+import pp_geostats
 
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Settings
 #----------------------------------------------------------------------------------------------------------------------#
 
-data_dir = paths.DATA_DIR
-pest_dir = paths.PEST_DIR
-gis_dir  = data_dir / 'GIS'
-
 # For various reasons, I'm not allowed to share this file with the well locations
 # Please contact me if you have any questions!
 hob_key_file = paths.SVIHM_REPO / 'SVIHM_Input_Files' / 'reference_data_for_plots' / '_hob_key.csv'
 
-# horizontal / vertical ranges (meters) and sills by PP family - Exponential Variogram
-# must match 04_Write_Initial_PilotPoint_Files.py
-# (but here we have a vertical to constrain variation between layers)
-# (I've used the resistivity vertical range)
-PP_GS = {
-    "aem_var":   dict(ah=40*2,   av=78.4,   sill=1.0, nugget=0.0),
-    "lth_var":   dict(ah=259*1,  av=78.4,   sill=1.0, nugget=0.0),
-    "kv_mult":   dict(ah=93*2,   av=78.4,   sill=1.0, nugget=0.0),
-    # 'scale_*' handled specially below per texture with same ranges
-    "scale":     dict(ah=2317*2, av=78.4,   sill=1.0, nugget=0.0),
-}
+# Grid (lower left corner, 100 m cells)
+xoff = 499977.0
+yoff = 4571330.0
+delr = 100.0
 
-# Parameters for localization kernel
-# max multiple of horizontal range to search, correlation threshold to keep
-R_MULT = 5.0          # search radius = R_MULT * ah
-SCALE_R_MULT = 2.0    # search radius for scale params (have a long range already...)
-RHO_MIN = 0.01        # prune tiny weights
-USE_SQUARED = False   # optionally square rho for tighter localization
+# Localization distances (m). Mask only (ones), autoadaloc works inside it
+R_ERSD   = 2000.0                                   # ersd_mult field correlation is ~0 beyond 1.1 km
+R_SCALE  = 2.0 * pp_geostats.PP_GS['scale']['ah']
+R_LSHIFT = 1000.0 + R_ERSD                          # lshift taper radius in RES2PAR_preproc.py + R_ERSD
+R_CHAIN  = 2000.0                                   # K chain -> point obs within this distance of the chain's zone
+
+# K chain -> ppzones zones it sets (1 R, 2 E, 3 W, 4 Q; Q is chain 1 x zkq)
+ZONE_CHAIN = {'1': [1, 4], 'e': [2], 'w': [3]}
+QUARTZ_ZONE = 4
+
+# Streamflow gauges (SFR segment, reach), see SVIHM.gag
+GAUGES = {'by': (10, 1), 'as': (12, 153), 'fj': (30, 29), 'sck': (29, 47)}
+SCK_SUMMER = [7, 8, 9, 10]   # SCK Jul-Oct rows don't update str_mult_mill/shackleford
+QUARTZ_SEGS = [27, 28, 29]   # Mill and Shackleford: their sbcm and inflow multipliers are Quartz parameters
+
+# Streamflow multiplier TPL column -> SFR_inflow_segments.txt stream name, where they differ
+STREAM_ALIAS = {'Scott_River': 'East_Fork'}
+
+GLOBAL_RE = re.compile(r'^(aniso|ss|sy)[a-z]{2}1(_m)?$|^k[hv]p1$|^kcm_|^rdm_|^ie_')
+CHAIN_RE  = re.compile(r'^kmin(ff|sc|mf|mc|vc)([1ew])(_m)?$')
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Functions
 #----------------------------------------------------------------------------------------------------------------------#
 
-def groupto_struct(pargp: str):
-    if pargp in PP_GS:
-        return PP_GS[pargp]
-    # treat any 'scale_*' as 'scale'
-    if pargp.startswith('scale_'):
-        return PP_GS['scale']
-    raise KeyError(f"pargp '{pargp}' not recognized in PP_GS (and not a 'scale_*').")
+def cell_xy(row, col, nrow):
+    """Cell centre of 1-based row/col"""
+    row, col = np.asarray(row), np.asarray(col)
+    return xoff + (col - 0.5) * delr, yoff + (nrow - row + 0.5) * delr
 
 #----------------------------------------------------------------------------------------------------------------------#
 
-def exp_kernel(dx, dy, ah):
-    # anisotropic metric horizontally only
-    m = np.sqrt((dx/ah)**2 + (dy/ah)**2)
-    rho = np.exp(-m)
-    return rho
+def xy_cell(x, y, nrow):
+    """1-based row/col of a point"""
+    col = np.floor((np.asarray(x) - xoff) / delr).astype(int) + 1
+    row = nrow - np.floor((np.asarray(y) - yoff) / delr).astype(int)
+    return row, col
 
 #----------------------------------------------------------------------------------------------------------------------#
-# Setup
-#----------------------------------------------------------------------------------------------------------------------#
 
-# Read in private hob location file
-hob_key = pd.read_csv(paths.private_file(hob_key_file))
-hob_key = hob_key[['well_id', 'x_proj', 'y_proj']].drop_duplicates()
-
-# Read in head observations written by 05_B_build_HOB_ins_n_obs.py
-hob_obs = pd.read_csv(paths.DERIVED_DIR / 'head_obs_master.csv')
-hob_obs = hob_obs.rename({'obval': 'obsval', 'group': 'obgnme', 'stdev': 'standard_deviation'}, axis=1)
-
-# Drop zero-weighted obs
-hob_obs = hob_obs.loc[hob_obs['weight']>0.0]
-
-# Read pilot point files
-pp_init_files = [item for item in sorted(paths.PP_INIT_DIR.glob("**/*.csv"))]
-pp_init_dfs = []
-for pp_init in pp_init_files:
-    df = pd.read_csv(pp_init)
-    pp_init_dfs.append(df)
-pp_pars = pd.concat(pp_init_dfs)
-
-# Merge to get HOB locations
-hob_df = hob_obs.merge(hob_key, how='left', left_on='wellid', right_on='well_id')
-if hob_df[hob_df[['x_proj', 'y_proj']].isna().any(axis=1)].shape[0] > 0:
-    print('Error - still missing coordinates!')
-
-# Read in TPL files to get remaining parameters
-# Template files with parameters => IN files
-tpl_files = [item for item in glob.glob( '04_PEST_setup/*.tpl') if 'svihmt2p' not in item]
-in_files = []
-for f in tpl_files:  # Where they get written by PEST
-    in_file = f.removesuffix('.tpl')
-    if in_file in ['t2p_par2par.in', 'sfr2par.in']:
-        in_files.append('SVIHM/' + in_file)
-    elif in_file in ['catchment_mult.txt','landcover_table.txt','streamflow_multipliers.txt']:
-        in_files.append('SVIHM/SWBM/' + in_file)
-    else:  # most
-        in_files.append('SVIHM/preproc/' + in_file)
-
-# Instruction files with observations
-ins_files = sorted(glob.glob("04_PEST_setup/*.ins"))
-out_files = []
-for f in ins_files:  # overcomplicated this for myself
-    out_file = f.removesuffix('.ins')
-    if out_file=='Streamflow_FJ_SVIHM_VOL':
-        out_files.append('SVIHM/MODFLOW/' + out_file + '.out')
-    elif out_file=='head_obs_reader':
-        out_files.append('SVIHM/MODFLOW/' + 'head_obs_for_pest.out')
-    else:
-        out_files.append('SVIHM/MODFLOW/' + out_file + '.dat')
-
-pst = pyemu.Pst.from_io_files(tpl_files=tpl_files, in_files=in_files,
-                              ins_files=ins_files, out_files=out_files,
-                              pst_filename='temp.pst')
-for f in glob.glob('temp.*'):  # immediate cleanup :) (pst + its csv files)
-    os.remove(f)
-
-# It would be much simpler to read in the PST file but that would create a circular dependency...
-# so alas... update the pst object with the head weights
-hob_obs = pd.read_csv(paths.DERIVED_DIR / 'head_obs_master.csv', index_col='obsnme')
-hob_obs = hob_obs.rename({'obval': 'obsval', 'group': 'obgnme', 'stdev': 'standard_deviation'}, axis=1)
-sfr_obs = pd.read_csv(paths.DERIVED_DIR / 'streamflow_obs_std.csv', index_col='obsnme')
-sfr_obs = sfr_obs.rename({'obsgnme': 'obgnme'}, axis=1)  # I hate these abbreviations
-obs = pst.observation_data
-for df in [hob_obs, sfr_obs]:
-    df.index = df.index.str.lower()
-    for col in ["obsval","weight","obgnme", "standard_deviation"]:
-        if col in df.columns:
-            obs.loc[obs.index.intersection(df.index), col] = df.loc[obs.index.intersection(df.index), col]
-
-# Stream NSE/KGE/RMSE not in observations
-obs.loc[obs.index.str.contains('nse|kge|rmse'), 'obsval'] = 1.0
-obs.loc[obs.index.str.contains('nse|kge|rmse'), 'weight'] = 0.0
-
-# Texture order diagnostics (tex_dip stays weighted, see 06)
-obs.loc[obs.index.intersection(['tex_rev_aem']), 'weight'] = 0.0
-
-#----------------------------------------------------------------------------------------------------------------------#
-# Separate out Quartz Valley using a shapefile
-#----------------------------------------------------------------------------------------------------------------------#
-
-qtz_gdf = gpd.read_file(gis_dir / 'quartz_valley_poly.shp')
-
-#----------------------------------------------------------------------------------------------------------------------#
-# Get those distances, build that matrix
-#----------------------------------------------------------------------------------------------------------------------#
-
-# Get unique locs in a specific format
-obs_xy = (
-    hob_df[['obsnme', 'x_proj', 'y_proj']]
-    .drop_duplicates(subset=['obsnme'])
-    .set_index('obsnme')[['x_proj', 'y_proj']]
-    .rename(columns={'x_proj': 'x', 'y_proj': 'y'})
-)
-obs_xy.index = obs_xy.index.str.lower()  # to appease pyemu
-obs_xy['quartz'] = [qtz_gdf.contains(Point(x, y))[0] for x, y in obs_xy[["x", "y"]].to_numpy()]
-
-# Keep only observations with non-zero weight in the PST
-nnz_obs_set = set(pst.nnz_obs_names)          # PST already reflects your weight edits
-pre_n = len(obs_xy)
-obs_xy = obs_xy.loc[obs_xy.index.isin(nnz_obs_set)].copy()
-if len(obs_xy) != pre_n:
-    print(f"Filtered zero-weight obs from localizer build: {pre_n - len(obs_xy)} dropped")
-
-# Get parameters in a specific format
-pars_xy = (
-    pp_pars[['parnme', 'pargp', 'X', 'Y', 'Layer']]
-    .rename(columns={'X': 'x', 'Y': 'y'})
-    .set_index('parnme')
-)
-pars_xy.index = pars_xy.index.str.lower()  # to appease pyemu
-pars_xy['quartz'] = [qtz_gdf.contains(Point(x, y))[0] for x, y in pars_xy[["x", "y"]].to_numpy()]
-
-# Build KD-trees per param group for fast neighbor search
-group_to_pars = defaultdict(list)
-for p, row in pars_xy.iterrows():
-    group_to_pars[row.pargp].append(p)
-
-trees = {}
-group_arrays = {}
-for g, pnames in group_to_pars.items():
-    pts = pars_xy.loc[pnames, ['x','y']].values
-    group_arrays[g] = (np.array(pnames, dtype=object), pts)
-    if pts.shape[0] > 0:
-        trees[g] = KDTree(pts)
-    else:
-        trees[g] = None
-
-# Build sparse triplets (row=obsnme, col=parnme, val=rho)
-obs_names = obs_xy.index.values
-obs_coords = obs_xy[['x','y']].values
-
-trip_rows = []
-trip_cols = []
-trip_vals = []
-
-for oi in tqdm(range(obs_coords.shape[0]), desc="Computing localizer"):
-    ox, oy = obs_coords[oi, :]
-    # loop over parameter groups so each group uses its own range
-    for g, tree in trees.items():
-        if tree is None:
+def read_tpl_pars(tpl, ncol):
+    """First ncol columns + parameter name of each line of a TPL (one parameter per line)"""
+    rows = []
+    for line in open(tpl).readlines()[1:]:
+        if '$' not in line:
             continue
-        g_struct = groupto_struct(g)
-        ah = float(g_struct['ah'])
-        if g.startswith('scale'):
-            # reign that crazy range in
-            r_search = SCALE_R_MULT * ah
+        rows.append(line.split()[:ncol] + [line.split('$')[1].strip().lower()])
+    return rows
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def upstream_reaches(sfr, rout, seg, reach):
+    """Reaches upstream of (and including) a gauge"""
+    up = set()
+    for s in rout.index:
+        t = s
+        while t not in (0, seg):
+            t = rout.get(t, 0)
+        if t == seg and s != seg:
+            up.add(s)
+    return sfr.seg.isin(up) | ((sfr.seg == seg) & (sfr.reach <= reach)), up | {seg}
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def build_localizer(pst, build_dir):
+    build_dir = Path(build_dir)
+    sv = build_dir / 'SVIHM'
+    obs_names = list(pst.nnz_obs_names)
+    par_names = list(pst.adj_par_names)
+
+    #-- Grid, active cells, zones
+    mf = flopy.modflow.Modflow.load('SVIHM.nam', model_ws=sv / 'MODFLOW', load_only=['dis', 'bas6'], check=False,
+                                    verbose=False, forgive=True)
+    nrow, ncol = mf.dis.nrow, mf.dis.ncol
+    active = (mf.bas6.ibound.array != 0).any(axis=0)
+    with open(sv / 'preproc' / 'ppzones.dat') as f:
+        vals = [int(v) for line in f if not line.startswith('#') for v in line.split()]
+    zone = np.array(vals[-nrow * ncol:]).reshape(nrow, ncol)
+    rr, cc = np.nonzero(active)
+    cx, cy = cell_xy(rr + 1, cc + 1, nrow)
+    zone_trees = {ch: cKDTree(np.c_[cx, cy][np.isin(zone[rr, cc], zs)]) for ch, zs in ZONE_CHAIN.items()}
+
+    #-- SFR reaches, routing, inflow streams, streambed multipliers
+    sfr_file = sv / 'SWBM' / 'SFR_network.txt'
+    nreach = abs(int(open(sfr_file).readlines()[2].split()[0]))
+    sfr = pd.read_csv(sfr_file, sep=r'\s+', skiprows=3, nrows=nreach, header=None, usecols=range(5),
+                      names=['lay', 'row', 'col', 'seg', 'reach'])
+    sfr['x'], sfr['y'] = cell_xy(sfr.row, sfr.col, nrow)
+    routing = pd.read_csv(sv / 'SWBM' / 'SFR_routing.txt', sep='\t', index_col=0)
+    rout = routing['OUTSEG']
+    sfr = sfr[~sfr.seg.isin(routing.index[routing.IUPSEG > 0])].reset_index(drop=True)  # no diversions
+    inseg = pd.read_csv(sv / 'SWBM' / 'SFR_inflow_segments.txt', sep='\t').set_index('stream_name')['ISEG']
+
+    stream_par = {}
+    for col, p in read_tpl_pars(build_dir / 'streamflow_multipliers.txt.tpl', 1):
+        name = col.replace('_Avg_Flow_m3day', '')
+        name = STREAM_ALIAS.get(name, name)
+        if name not in inseg.index:
+            raise ValueError(f'Stream {name} not in SFR_inflow_segments.txt')
+        stream_par.setdefault(p, set()).add(int(inseg[name]))
+    sbcm_seg = {p: int(s) for s, p in read_tpl_pars(build_dir / 'sfr2par.in.tpl', 1)}
+
+    #-- MFR catchments: domain, cells, nearest reach
+    dom = pd.read_csv(sv / 'SWBM' / 'mfr_domains.csv')
+    catch_dom = dict(zip(dom.catch_par, dom.domain))
+    c2c = pd.read_csv(sv / 'SWBM' / 'modflow_cell_to_catchment.txt', sep=r'\s+')
+    c2c = c2c.merge(dom, left_on='SubId', right_on='Catchment')
+    c2c['x'], c2c['y'] = cell_xy(c2c.row, c2c.column, nrow)
+    _, i = cKDTree(sfr[['x', 'y']].values).query(c2c[['x', 'y']].values)
+    c2c['reach_i'] = i
+    nq = c2c[c2c.domain != 'quartz']
+    dom_tree, dom_name = cKDTree(nq[['x', 'y']].values), nq.domain.values
+
+    #-- Gauges: parameters upstream
+    gauge_up = {}
+    for g, (seg, reach) in GAUGES.items():
+        up_reach, up_seg = upstream_reaches(sfr, rout, seg, reach)
+        frac = c2c.assign(up=up_reach.values[c2c.reach_i]).groupby('catch_par').up.mean()
+        catch_in = set(frac.index[frac > 0.5])
+        gauge_up[g] = (catch_in | {p for p, s in stream_par.items() if s & up_seg}
+                       | {p for p, s in sbcm_seg.items() if s in up_seg}
+                       | {f'mfr_{catch_dom[c]}' for c in catch_in})
+
+    #-- Pilot points
+    pp = []
+    for tpl in sorted(build_dir.glob('pp_ersd_mult_L*.dat.tpl')) + sorted(build_dir.glob('scale_pp_shift_L*.dat.tpl')):
+        pp += [[float(r[2]), float(r[3]), r[4]] for r in read_tpl_pars(tpl, 4)]
+    for tpl in sorted(build_dir.glob('lshift_L*.dat.tpl')):
+        pp += [[float(r[1]), float(r[2]), r[3]] for r in read_tpl_pars(tpl, 3)]
+    pp = pd.DataFrame(pp, columns=['x', 'y', 'parnme']).set_index('parnme')
+    r_pp, c_pp = xy_cell(pp.x, pp.y, nrow)
+    pp['quartz'] = zone[r_pp - 1, c_pp - 1] == QUARTZ_ZONE
+
+    #-- Parameter families
+    fam = pd.Series('', index=par_names)
+    chain = pd.Series('', index=par_names)
+    for p in par_names:
+        m = CHAIN_RE.match(p)
+        if p.startswith('ersd_mult_'):         fam[p] = 'ersd'
+        elif p.startswith('scale_shift_'):     fam[p] = 'scale'
+        elif p.startswith('lshift_'):          fam[p] = 'lshift'
+        elif m:                                fam[p], chain[p] = 'chain', m.group(2)
+        elif p == 'zkq':                       fam[p] = 'zkq'
+        elif p.startswith('mfr_'):             fam[p] = 'mfr'
+        elif p in catch_dom:                   fam[p] = 'catch'
+        elif p in sbcm_seg:                    fam[p] = 'sbcm'
+        elif p in stream_par:                  fam[p] = 'str_mult'
+        elif p.startswith('str_g_'):           fam[p] = 'str_g'
+        elif p.startswith('ladder_'):          fam[p] = 'ladder'
+        elif p.startswith('dummy'):            fam[p] = 'dummy'
+        elif GLOBAL_RE.match(p):               fam[p] = 'global'
         else:
-            r_search = R_MULT * ah
+            raise ValueError(f'No localizer rule for parameter {p}')
+    missing = [p for p in par_names if fam[p] in ('ersd', 'scale', 'lshift') and p not in pp.index]
+    if missing:
+        raise ValueError(f'No location for {len(missing)} pilot points, e.g. {missing[:3]}')
 
-        # query neighbors
-        idxs = tree.query_radius(np.array([[ox, oy]]), r=r_search, return_distance=False)[0]
-        if idxs.size == 0:
-            continue
+    is_pp = fam.isin(['ersd', 'scale', 'lshift']).values
+    pp_q = np.zeros(len(par_names), bool)
+    pp_q[is_pp] = pp.loc[fam.index[is_pp], 'quartz'].values
+    f = {k: (fam == k).values for k in fam.unique()}
+    q_mill = np.array([p in stream_par and bool(stream_par[p] & set(QUARTZ_SEGS)) for p in par_names])
+    q_par = ((f['ersd'] | f['scale']) & pp_q) | f['zkq'] | np.isin(par_names, ['mfr_quartz']) \
+            | np.array([sbcm_seg.get(p) in QUARTZ_SEGS for p in par_names]) \
+            | np.array([catch_dom.get(p) == 'quartz' for p in par_names])
+    open_glob = f['global'] | f['ladder'] | f['str_g'] | f['chain'] | f['dummy']
+    open_nq = open_glob | ((f['sbcm'] | f['str_mult']) & ~q_par & ~q_mill)
+    pp_xy = pp.reindex(par_names)[['x', 'y']].values
+    par_dom = np.array([catch_dom.get(p, p[4:] if p.startswith('mfr_') else '') for p in par_names])
 
-        parnames_g, parpts_g = group_arrays[g]
-        cand_xy = parpts_g[idxs, :]
-        dx = cand_xy[:,0] - ox
-        dy = cand_xy[:,1] - oy
+    #-- Observations: point locations, gauges
+    hob = pd.read_csv(paths.DERIVED_DIR / 'head_obs_master.csv', usecols=['obsnme', 'wellid'])
+    hob = hob.dropna().assign(obsnme=lambda d: d.obsnme.str.lower()).set_index('obsnme')['wellid']
+    key = pd.read_csv(paths.private_file(hob_key_file))[['well_id', 'x_proj', 'y_proj']]
+    key = key.drop_duplicates('well_id').set_index('well_id')
+    tcol = pd.read_csv(sv / 'preproc' / 'tcol_targets.csv').set_index('obsnme')
 
-        rho = exp_kernel(dx, dy, ah)
+    kind, loc = {}, {}
+    for o in obs_names:
+        m_pm = re.match(r'^pmpr_l\d_r(\d+)_c(\d+)$', o)
+        m_g = re.match(r'^(by|as|fj|sck)_w(\d{4})(\d{2})\d{2}$', o)
+        if o in hob.index:
+            kind[o], loc[o] = 'point', tuple(key.loc[hob[o], ['x_proj', 'y_proj']])
+        elif m_pm:
+            kind[o], loc[o] = 'point', tuple(v.item() for v in cell_xy(int(m_pm.group(1)), int(m_pm.group(2)), nrow))
+        elif o in tcol.index:
+            kind[o], loc[o] = 'point', tuple(v.item() for v in cell_xy(tcol.loc[o, 'row'], tcol.loc[o, 'col'], nrow))
+        elif m_g:
+            g = m_g.group(1)
+            kind[o] = g if g != 'sck' else ('sck_summer' if int(m_g.group(3)) in SCK_SUMMER else 'sck_winter')
+        elif o == 'tex_dip':
+            kind[o] = 'tex_dip'
+        else:
+            raise ValueError(f'No localizer rule for observation {o}')
 
-        if USE_SQUARED:
-            rho = rho**2
+    #-- Columns open to each kind of row
+    def point_cols(x, y):
+        r, c = xy_cell(x, y, nrow)
+        d = np.hypot(pp_xy[:, 0] - x, pp_xy[:, 1] - y)
+        near = (f['ersd'] & (d <= R_ERSD)) | (f['scale'] & (d <= R_SCALE)) | (f['lshift'] & (d <= R_LSHIFT))
+        if zone[r - 1, c - 1] == QUARTZ_ZONE:
+            return f['dummy'] | (near & q_par) | (q_par & ~f['ersd'] & ~f['scale'])
+        dom_pt = dom_name[dom_tree.query([x, y])[1]]
+        chains = [ch for ch, t in zone_trees.items() if t.query([x, y])[0] <= R_CHAIN]
+        return ((open_nq & ~f['chain']) | (f['chain'] & chain.isin(chains).values) | (near & ~q_par)
+                | ((f['catch'] | f['mfr']) & (par_dom == dom_pt)))
 
-        # prune tiny
-        keep = rho >= RHO_MIN
-        if not np.any(keep):
-            continue
+    def gauge_cols(g):
+        up = np.isin(par_names, list(gauge_up[g]))
+        return open_glob | (f['scale'] & ~pp_q) | ((f['sbcm'] | f['str_mult'] | f['catch'] | f['mfr']) & up)
 
-        kept_idxs = idxs[keep]
-        kept_vals = rho[keep]
-        kept_pars = parnames_g[kept_idxs]
+    cols = {'fj': ~f['ersd'] & ~f['lshift'],
+            'by': gauge_cols('by'),
+            'as': gauge_cols('as'),
+            'sck_summer': q_par | f['dummy'],
+            'sck_winter': q_par | q_mill | f['dummy'],
+            'tex_dip': f['ladder'] | f['dummy']}
 
-        # store triplets
-        trip_rows.extend([obs_names[oi]] * kept_pars.size)
-        trip_cols.extend(kept_pars.tolist())
-        trip_vals.extend(kept_vals.tolist())
+    #-- Fill
+    M = np.zeros((len(obs_names), len(par_names)), dtype=bool)
+    oi = pd.Series(np.arange(len(obs_names)), index=obs_names)
+    kinds = pd.Series(kind)
+    for k, idx in kinds.groupby(kinds).groups.items():
+        if k != 'point':
+            M[oi[idx].values] = cols[k]
+    pts = pd.DataFrame([loc[o] for o in kinds.index[kinds == 'point']], columns=['x', 'y'],
+                       index=kinds.index[kinds == 'point'])
+    for (x, y), idx in pts.groupby(['x', 'y']).groups.items():
+        M[oi[idx].values] = point_cols(x, y)
 
-# Make sure we have at least something
-if len(trip_vals) == 0:
-    raise RuntimeError("Localizer ended up empty. Check ranges (ah), R_MULT and RHO_MIN.")
+    #-- Checks
+    is_q_pt = pd.Series(False, index=obs_names)
+    r, c = xy_cell(pts.x, pts.y, nrow)
+    is_q_pt[pts.index] = zone[r - 1, c - 1] == QUARTZ_ZONE
+    q_rows = (is_q_pt | kinds.str.startswith('sck')).values
+    flow_rows = kinds.isin(['by', 'as', 'fj']).values
+    pt_nq = (kinds == 'point').values & ~is_q_pt.values
+    assert not M[np.ix_(q_rows, ~(q_par | q_mill | f['dummy']))].any(), 'Quartz/SCK rows update non-Quartz pars'
+    assert not M[np.ix_(is_q_pt.values, q_mill)].any(), 'Quartz heads update Mill/Shackleford inflow'
+    assert not M[np.ix_(pt_nq, q_par | q_mill)].any(), 'Non-Quartz point obs update Quartz pars'
+    assert not M[np.ix_(flow_rows, f['ersd'] | f['lshift'])].any(), 'BY/AS/FJ rows update ersd_mult/lshift'
+    assert set(np.array(obs_names)[M[:, q_mill].any(axis=1)]) <= set(kinds.index[kinds.isin(['sck_winter', 'fj'])])
+    assert set(np.array(obs_names)[M[:, f['zkq']].any(axis=1)]) <= \
+        set(is_q_pt.index[is_q_pt]) | set(kinds.index[kinds.isin(['sck_winter', 'sck_summer', 'fj'])])
 
-# Assemble into a pyemu Matrix and write to PEST++ matrix format
+    #-- Summary
+    grp = pst.observation_data.loc[obs_names, 'obgnme'].values
+    summ = pd.DataFrame({k: M[:, v].sum(axis=1) for k, v in f.items()}, index=obs_names)
+    summ.insert(0, 'kind', np.where(q_rows, 'quartz/sck', np.where(kinds.values == 'point', 'point', kinds.values)))
+    summ.insert(0, 'group', grp)
+    print('Mean number of parameters per row, by obs group and family:')
+    print(summ.groupby(['group', 'kind']).mean().round(1).to_string())
+    print('Parameters per family:', {k: int(v.sum()) for k, v in f.items()})
+    print('Upstream of BY:', sorted(p for p in gauge_up['by'] if not p.startswith('sbcm')))
+    print('Upstream of AS:', sorted(p for p in gauge_up['as'] if not p.startswith('sbcm')))
+    print('Rows with no non-dummy parameter:', int((M[:, ~f['dummy']].sum(axis=1) == 0).sum()))
+    dis = fam[M.sum(axis=0) == 0]
+    print(f'Parameters no row updates: {len(dis)}', dis.value_counts().to_dict())
+    print(f'Localizer {M.shape[0]} x {M.shape[1]}, {M.sum():,} nonzero ({M.mean():.1%})')
 
-# Build the full matrix with zeros everywhere else
-all_obs = pst.nnz_obs_names  # obs_xy.index.tolist()
-all_pars = pst.adj_par_names  # pars_xy.index.tolist()
-M = pyemu.Matrix.from_names(row_names=all_obs, col_names=all_pars, isdiagonal=False)
-
-# Map triplets to indices once (fast)
-ri = pyemu.Matrix.find_rowcol_indices(trip_rows, M.row_names, M.col_names, axis=0)
-ci = pyemu.Matrix.find_rowcol_indices(trip_cols, M.row_names, M.col_names, axis=1)
-
-# Assign nonzeros; clip to [0,1] just in case
-#vals = np.asarray(trip_vals, float)
-#vals = np.clip(vals, 0.0, 1.0)
-
-# forget all that complication, set all non-zero values to 1 so the auto-localizer isn't constrained
-M.x[ri, ci] = 1.0  #vals
-
-# Assign non-spatial ("global") parameters to influence all observations
-glo_par = [par for par in all_pars if par not in pars_xy.index]
-gi = pyemu.Matrix.find_rowcol_indices(glo_par, M.row_names, M.col_names, axis=1)
-M.x[:, gi] = 1.0
-
-# Make sure non-spatial (streamflow) observations can be influenced by parameters
-glo_obs = [ob for ob in all_obs if ob not in obs_xy.index]
-oi = pyemu.Matrix.find_rowcol_indices(glo_obs, M.row_names, M.col_names, axis=0)
-M.x[oi, :] = 1.0
-
-#-- It gets complicated.
-ss_subs = ['str_','sbcm', 'catch_']
-semi_spatial_pars = [item for item in glo_par if any(sub in item for sub in ss_subs)]
-
-#-- Quartz Valley special rules
-glo_par_quartz = ['str_mult_shackleford', 'str_mult_mill', 'sbcm27', 'sbcm28', 'sbcm29', 'catch_mult_08', 'catch_mult_01',
-              'catch_mult_05', 'catch_mult_35', 'catch_mult_04', 'catch_mult_24']
-glo_obs_quartz = [obs for obs in glo_obs if obs.startswith('sck_')]
-glo_par_nonquartz = [par for par in semi_spatial_pars if par not in glo_par_quartz]
-glo_obs_nonquartz = [obs for obs in glo_obs if not (obs.startswith('sck_') or obs.startswith('fj_'))]
-q_obs_in_names  = obs_xy.index[obs_xy['quartz']].tolist() + glo_obs_quartz
-q_obs_out_names = obs_xy.index[~obs_xy['quartz']].tolist() + glo_obs_nonquartz
-q_par_in_names  = pars_xy.index[pars_xy['quartz']].tolist() + glo_par_quartz
-q_par_out_names = pars_xy.index[~pars_xy['quartz']].tolist() + glo_par_nonquartz
-
-# Convert to integer indices in M
-qoi  = pyemu.Matrix.find_rowcol_indices(q_obs_in_names,  M.row_names, M.col_names, axis=0)
-nqoi = pyemu.Matrix.find_rowcol_indices(q_obs_out_names, M.row_names, M.col_names, axis=0)
-qpi  = pyemu.Matrix.find_rowcol_indices(q_par_in_names,  M.row_names, M.col_names, axis=1)
-nqpi = pyemu.Matrix.find_rowcol_indices(q_par_out_names, M.row_names, M.col_names, axis=1)
-
-# observations inside quartz valley should only influence pars in quartz valley
-M.x[np.ix_(nqoi, qpi)] = 0.0  # obs outside, parameters inside
-M.x[np.ix_(qoi, nqpi)] = 0.0  # obs inside, parameters outside
-
-#-- Stream gauges should only influence streamflow, sfr k multipliers, catchment mult upstream
-
-# BY is the most upstream gauge
-by_catch_in = ['catch_mult_02', 'catch_mult_07', 'catch_mult_09', 'catch_mult_10', 'catch_mult_16', 'catch_mult_06',
-               'catch_mult_11', 'catch_mult_37', 'catch_mult_40', 'catch_mult_38','catch_mult_36']
-by_str_mult_in = ['str_mult_wildcat', 'str_mult_mcc_main', 'str_mult_mcc_branch', 'str_mult_miners', 'str_mult_french',
-                  'str_mult_clark']
-by_sbcm_in = ['sbcm01', 'sbcm02', 'sbcm03', 'sbcm04', 'sbcm05', 'sbcm06', 'sbcm07', 'sbcm08', 'sbcm09']
-
-glo_par_by = by_catch_in + by_str_mult_in + by_sbcm_in
-glo_par_nonby = [par for par in semi_spatial_pars if par not in glo_par_by]
-glo_obs_by = [obs for obs in glo_obs if obs.startswith('by_')]
-
-# Set BY obs to not influence downstream catchment/stream parameters
-byoi  = pyemu.Matrix.find_rowcol_indices(glo_obs_by,  M.row_names, M.col_names, axis=0)
-nbypi = pyemu.Matrix.find_rowcol_indices(glo_par_nonby, M.row_names, M.col_names, axis=1)
-M.x[np.ix_(byoi, nbypi)] = 0.0  # by obs, parameters downstream
-
-# AS is the next gauge downstream, pretty central, but on the main branch of the Scott
-as_catch_out = ['catch_mult_08', 'catch_mult_01', 'catch_mult_05', 'catch_mult_35', 'catch_mult_04', 'catch_mult_24',
-                'catch_mult_31', 'catch_mult_28', 'catch_mult_15', 'catch_mult_42', 'catch_mult_18', 'catch_mult_39',
-                'catch_mult_12', 'catch_mult_20', 'catch_mult_29', 'catch_mult_19', 'catch_mult_21', 'catch_mult_14',
-                'catch_mult_23', 'catch_mult_22']
-as_catch_in = [item for item in semi_spatial_pars if (item.startswith('catch_') and item not in as_catch_out)]
-as_str_mult_in =  by_str_mult_in + ['str_mult_etna', 'str_mult_hearts', 'str_mult_shell']
-as_sbcm_in = by_sbcm_in + ['sbcm10', 'sbcm11', 'sbcm12', 'sbcm13']
-
-glo_par_as = as_catch_in + as_str_mult_in + as_sbcm_in
-glo_par_nonas = [par for par in semi_spatial_pars if par not in glo_par_as]
-glo_obs_as = [obs for obs in glo_obs if obs.startswith('as_')]
-
-# Set AS obs to not influence downstream catchment/stream parameters
-asoi  = pyemu.Matrix.find_rowcol_indices(glo_obs_as,  M.row_names, M.col_names, axis=0)
-naspi = pyemu.Matrix.find_rowcol_indices(glo_par_nonas, M.row_names, M.col_names, axis=1)
-M.x[np.ix_(asoi, naspi)] = 0.0  # by obs, parameters downstream
-
-#-- Texture order check depends only on the global scale ladder
-if 'tex_dip' in M.row_names:
-    toi = pyemu.Matrix.find_rowcol_indices(['tex_dip'], M.row_names, M.col_names, axis=0)
-    lpi = pyemu.Matrix.find_rowcol_indices([p for p in all_pars if p.startswith('ladder_')], M.row_names, M.col_names, axis=1)
-    M.x[toi, :] = 0.0
-    M.x[np.ix_(toi, lpi)] = 1.0
-
-# Write SPARSE binary localizer (rectangular)
-out_path = pest_dir / "localizer.jcb"
-M.to_coo(out_path)
-print(f"Wrote sparse localizer to {out_path}")
-
-# # Read in localizer file...
-# M = pyemu.Matrix.from_binary(pest_dir / "localizer.jcb")
+    return pyemu.Matrix(x=M.astype(float), row_names=obs_names, col_names=par_names)
 
 #----------------------------------------------------------------------------------------------------------------------#
-# QA/QC - from obs
+# Main (check an existing build)
 #----------------------------------------------------------------------------------------------------------------------#
 
-# --- disconnected observations (rows with all zeros)
-obs_names = np.array(M.row_names, dtype=object)
-obs_connected = (M.x > 0).sum(axis=1).A1 if hasattr(M.x, "A1") else (M.x > 0).sum(axis=1)
-obs_disconnected = obs_names[obs_connected == 0]
-
-print(f"Disconnected observations: {len(obs_disconnected)}")
-
-import matplotlib
-matplotlib.use('TkAgg')
-import matplotlib.pyplot as plt
-
-def qa_plot_obs_influence(obs_name, M, obs_xy, pars_xy, wmin=1e-6, annotate_top=0, print_top=0, figsize=(8,7),
-                          return_df = False):
-    rn = [n.lower() for n in M.row_names]
-    cn = [n.lower() for n in M.col_names]
-    o = obs_name
-    if o not in rn:
-        raise KeyError(f"Obs '{obs_name}' not in M.row_names")
-    i = rn.index(o)
-    w = np.asarray(M.x[i, :]).ravel()
-    w_series = pd.Series(w, index=cn, name='w')
-    pars_xy_ = pars_xy.copy()
-    df = pars_xy_.join(w_series, how='left').fillna({'w':0.0})
-    n_pos = int((df['w']>0).sum()); n_strong = int((df['w']>=wmin).sum())
-    print(f"[{obs_name}] nonzero pars: {n_pos:,}  (>= {wmin:g}: {n_strong:,})")
-    fig, ax = plt.subplots(figsize=figsize)
-    sc = ax.scatter(df['x'], df['y'], c=df['w'], s=14, cmap='viridis')
-    cb = plt.colorbar(sc, ax=ax, shrink=0.9); cb.set_label('Localizer weight (param → obs)')
-    ax.set_aspect('equal', adjustable='box')
-    # mark the obs location
-    obs_xy_ = obs_xy.copy()
-    if o in obs_xy_.index:
-        ox, oy = obs_xy_.loc[o, ['x','y']]
-        ax.scatter([ox],[oy], s=60, marker='x', linewidths=2, color='red', label='observation')
-        ax.legend(loc='best')
-    ax.set_title(f"Influence map for observation: {obs_name}")
-    ax.set_xlabel("x (m)"); ax.set_ylabel("y (m)")
-    if annotate_top and n_pos>0:
-        top = df.sort_values('w', ascending=False).head(annotate_top)
-        for parnme, r in top.iterrows():
-            ax.annotate(parnme, (r['x'], r['y']), fontsize=8, xytext=(3,3), textcoords='offset points')
-    if print_top and n_pos>0:
-        print(df.sort_values('w', ascending=False).head(print_top))
-    plt.tight_layout()
-    if return_df:
-        return df
-
-# HDS Tests
-qa_plot_obs_influence("d31_avg", M, obs_xy, pars_xy, wmin=0.01)
-qa_plot_obs_influence("qv17_avg", M, obs_xy, pars_xy, wmin=0.01)
-qa_plot_obs_influence("st201_avg", M, obs_xy, pars_xy, wmin=0.01)
-qa_plot_obs_influence("scv_11_avg", M, obs_xy, pars_xy, wmin=0.01)
-
-# Stream tests
-qa_plot_obs_influence("fj_w20191125", M, obs_xy, pars_xy, wmin=0.01)  # should be everything
-
-# Shackleford Creek
-qa_plot_obs_influence("sck_w20070903", M, obs_xy, pars_xy, wmin=0.01)
-
-#----------------------------------------------------------------------------------------------------------------------#
-# QA/QC - from pars
-#----------------------------------------------------------------------------------------------------------------------#
-
-# --- disconnected parameters (columns with all zeros)
-par_names = np.array(M.col_names, dtype=object)
-par_connected = (M.x > 0).sum(axis=0).A1 if hasattr(M.x, "A1") else (M.x > 0).sum(axis=0)
-par_disconnected = par_names[par_connected == 0]
-
-print(f"Disconnected parameters: {len(par_disconnected)}")
-
-def qa_plot_param_influence(par_name, M, obs_xy, pars_xy, wmin=1e-6, annotate_top=0, print_top=0, figsize=(8,7),
-                            return_df=False):
-    # indices in M
-    cn = list(M.col_names)
-    rn = list(M.row_names)
-    if par_name not in cn:
-        raise KeyError(f"Parameter '{par_name}' not in M.col_names")
-
-    j = cn.index(par_name)
-    w = np.asarray(M.x[:, j]).ravel()                   # weight for all obs
-    w_series = pd.Series(w, index=rn, name='w')
-
-    # align to spatial obs only (globals won't have x/y)
-    obs_xy_ = obs_xy.copy()
-    df = obs_xy_.join(w_series, how='left').fillna({'w':0.0})
-
-    n_pos = int((df['w']>0).sum()); n_strong = int((df['w']>=wmin).sum())
-    print(f"[{par_name}] nonzero obs: {n_pos:,}  (>= {wmin:g}: {n_strong:,})")
-
-    # param xy for marker (if spatial PP)
-    if par_name in pars_xy.index:
-        px, py = pars_xy.loc[par_name, ['x','y']]
-    else:
-        px = py = np.nan
-
-    fig, ax = plt.subplots(figsize=figsize)
-    sc = ax.scatter(df['x'], df['y'], c=df['w'], s=14, cmap='viridis')
-    cb = plt.colorbar(sc, ax=ax, shrink=0.9); cb.set_label('Localizer weight (obs ← param)')
-    ax.set_aspect('equal', adjustable='box')
-
-    if np.isfinite(px) and np.isfinite(py):
-        ax.scatter([px],[py], s=70, marker='x', linewidths=2, color='red', label='parameter')
-        ax.legend(loc='best')
-
-    ax.set_title(f"Influence map for parameter: {par_name}")
-    ax.set_xlabel("x (m)"); ax.set_ylabel("y (m)")
-
-    if annotate_top and n_pos>0:
-        top = df.sort_values('w', ascending=False).head(annotate_top)
-        for obsnme, r in top.iterrows():
-            ax.annotate(obsnme, (r['x'], r['y']), fontsize=8, xytext=(3,3), textcoords='offset points')
-
-    if print_top and n_pos>0:
-        print(df.sort_values('w', ascending=False).head(print_top))
-
-    plt.tight_layout()
-    if return_df:
-        return df[['w']]
-
-huh = qa_plot_param_influence('scale_shift_l0_4', M, obs_xy, pars_xy, wmin=0.01, annotate_top=10, print_top=10, return_df=True)
-huh = qa_plot_param_influence('KV_MULT_L1_91'.lower(), M, obs_xy, pars_xy, wmin=0.01, annotate_top=10, print_top=10, return_df=True)
-
-#----------------------------------------------------------------------------------------------------------------------#
-# More chex courtesy of our AI overlords
-
-# Names sanity — obs/pars you think are spatial actually appear in M
-assert set(obs_xy.index).issubset(set(M.row_names)), "Some spatial obs not in PST rows"
-assert set(pars_xy.index).issubset(set(M.col_names)), "Some PP params not in PST cols"
-
-# Triplet assignment sanity — did we really set some ones?
-assert float(M.x.max()) >= 1.0, "Localizer seems empty—triplet fill failed?"
-
-# Quartz blocks really zero
-def _blkmax(rnames, cnames):
-    ri = pyemu.Matrix.find_rowcol_indices(rnames, M.row_names, M.col_names, axis=0)
-    ci = pyemu.Matrix.find_rowcol_indices(cnames, M.row_names, M.col_names, axis=1)
-    return 0.0 if (ri.size==0 or ci.size==0) else float(M.x[np.ix_(ri,ci)].max())
-
-assert _blkmax(q_obs_out_names, q_par_in_names) == 0.0, "Quartz rule A failed (out×in not zero)"
-assert _blkmax(q_obs_in_names,  q_par_out_names) == 0.0, "Quartz rule B failed (in×out not zero)"
-
-# BY/AS “upstream only” sanity
-assert _blkmax(glo_obs_by, glo_par_nonby) == 0.0, "BY rule failed (BY × non-upstream not zero)"
-assert _blkmax(glo_obs_as, glo_par_nonas) == 0.0, "AS rule failed (AS × non-upstream not zero)"
-
-# Global rows/cols stayed open (spot checks)
-# pick a couple known global obs/pars (present in your PST) to ensure earlier 1.0 fills survived the later zeroing:
-for ob in glo_obs[:3]:
-    oi = pyemu.Matrix.find_rowcol_indices([ob], M.row_names, M.col_names, axis=0)
-    if oi.size:
-        assert float(M.x[oi, :].min()) >= 0.0  # should be ≥0; if you expect 1.0 everywhere, tighten this
-
-for pa in glo_par[:3]:
-    ci = pyemu.Matrix.find_rowcol_indices([pa], M.row_names, M.col_names, axis=1)
-    if ci.size:
-        assert float(M.x[:, ci].min()) >= 0.0
+if __name__ == '__main__':
+    build = Path(sys.argv[1]) if len(sys.argv) > 1 else paths.RUNS_DIR / '2025_R2P_PEST_Calib'
+    pst = pyemu.Pst(str(build / 'svihm_ies.pst'))
+    loc = build_localizer(pst, build)
+    if len(sys.argv) > 2:
+        loc.to_coo(sys.argv[2])
+        print(f'Wrote {sys.argv[2]}')

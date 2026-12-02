@@ -17,11 +17,16 @@ cd preproc
 if errorlevel 1 exit /b 1
 call ..\Bin\Texture2Par.exe svihm.t2p
 if errorlevel 1 exit /b 1
+if exist tcol_targets.csv (
+    "%IES_PYTHON%" ..\Bin\TCOL.py svihm_KH.csv tcol_targets.csv --out tcol.out
+    if errorlevel 1 exit /b 1
+)
 
 :: Adjust streamflow, Run SWBM
 cd ..\SWBM
 del subwatershed_nonirrigation_inflows.txt
 del subwatershed_irrigation_inflows.txt
+del catchment_mult.txt
 "%IES_PYTHON%" ..\Bin\STREAM_ADJUSTER.py
 if errorlevel 1 exit /b 1
 call ..\Bin\SWBM.exe svihm.swbm

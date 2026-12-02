@@ -53,7 +53,7 @@ catch_cell = pd.read_csv(
 )
 
 catch_mult = pd.read_table(
-    data_dir / "manualTPLs/catchment_mult.txt.tpl",
+    data_dir / "manualTPLs/catchment_mult_raw.txt.tpl",
     sep=r"\s+",
     skiprows=2,
     names=["Catchment", "delim1", "mult", "delim2"],

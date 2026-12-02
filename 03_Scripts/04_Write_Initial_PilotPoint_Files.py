@@ -1,5 +1,5 @@
 import matplotlib
-matplotlib.use('TkAgg')
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -9,6 +9,7 @@ import pyemu
 from pathlib import Path
 import project_paths as paths
 import tex_ladder
+import pp_geostats
 from tqdm import tqdm
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
@@ -47,19 +48,12 @@ kvme_pp_flag = False
 
 #  ER-texture scales: global ladder (scale_ladder.dat.tpl, hand-made) + one shift field (ln units) on the scale PPs
 
-# Variograms (one GeoStruct per PP-type)
-scale_gs = pyemu.geostats.GeoStruct(variograms=[
-    pyemu.geostats.ExpVario(contribution=1.0, a=2317*2)
-])
-kv_mult_gs = pyemu.geostats.GeoStruct(variograms=[
-    pyemu.geostats.ExpVario(contribution=1.0, a=93*2)
-])
-lth_nug_gs = pyemu.geostats.GeoStruct(variograms=[
-    pyemu.geostats.ExpVario(contribution=1.0, a=259*1)
-])
-aem_nug_gs = pyemu.geostats.GeoStruct(variograms=[
-    pyemu.geostats.ExpVario(contribution=1.0, a=40*2)
-])
+# Variograms (one GeoStruct per PP-type), shared with 06 (pp_geostats.py)
+# Delete the .fac files in preproc after changing a variogram (they are cached)
+scale_gs = pp_geostats.geostruct('scale')
+ersd_mult_gs = pp_geostats.geostruct('ersd_mult')
+lth_nug_gs = pp_geostats.geostruct('lth_var')
+aem_nug_gs = pp_geostats.geostruct('aem_var')
 
 # Per-PP-set config (locations are fixed here; values come from PEST later)
 PPSETS = {
@@ -71,12 +65,12 @@ PPSETS = {
         "dat_pattern": 'scale_pp_shift_L{lay}.dat',     # PEST will write this from tpl
         "maxpts": 16
     },
-    "kv_mult_pp": {
+    "ersd_mult_pp": {
         "shp": paths.DERIVED_GIS_DIR / 'mult_pp.shp',
-        "targets": ['kv_mult'],
-        "gs": kv_mult_gs,
-        "tpl_pattern": 'pp_kv_var_L{lay}.dat.tpl',
-        "dat_pattern": 'pp_kv_var_L{lay}.dat',
+        "targets": ['ersd_mult'],
+        "gs": ersd_mult_gs,
+        "tpl_pattern": 'pp_ersd_mult_L{lay}.dat.tpl',
+        "dat_pattern": 'pp_ersd_mult_L{lay}.dat',
         "maxpts": 16
     },
 }
@@ -191,7 +185,7 @@ def assign_parnmes(ppl: pd.DataFrame, *, tag: str, layer_idx: int):
         "scale_pp": "scale_shift",
         "lth_var_pp": "lth_var",
         "aem_var_pp": "aem_var",
-        "kv_mult_pp": "kv_mult",
+        "ersd_mult_pp": "ersd_mult",
     }[tag]
     out["parnme"] = [f"{base}_l{layer_idx}_{i+1}" for i in range(len(out))]
     out["pargp"]   = f"{base}"
@@ -341,7 +335,7 @@ for tag, cfg in tqdm(PPSETS.items(), 'PP Set', total=len(PPSETS.keys())):
             tgtL.assign(Layer=k)[["WELL_INFO_ID", "X", "Y", "Layer"]].to_csv(preproc_dir / f"{tag}_L{k + 1}_targets.csv", index=False)
 
         else:
-            # scale_pp and kv_mult_pp still target the model grid
+            # scale_pp and ersd_mult_pp still target the model grid
             layer_nodes = grid_df[grid_df["layer"] == k]
             target_X = layer_nodes["X"].to_numpy()
             target_Y = layer_nodes["Y"].to_numpy()
@@ -355,12 +349,13 @@ for tag, cfg in tqdm(PPSETS.items(), 'PP Set', total=len(PPSETS.keys())):
             maxpts      = cfg["maxpts"]
         )
 
-    # --- Report mean NN distance (single layer geometry combined) ---
-    coords = pp_locs[["X","Y"]].to_numpy()
-    if coords.shape[0] >= 2:
-        nbrs = NearestNeighbors(n_neighbors=2).fit(coords)
-        nn = nbrs.kneighbors(coords)[0][:,1]
-        nn_report[tag] = float(np.mean(nn))
+    # --- Report mean NN distance per layer (stacked layers would pair each PP with its twin at 0 m) ---
+    for k in range(layers):
+        coords = pp_locs.loc[pp_locs["Layer"] == k, ["X","Y"]].to_numpy()
+        if coords.shape[0] >= 2:
+            nbrs = NearestNeighbors(n_neighbors=2).fit(coords)
+            nn = nbrs.kneighbors(coords)[0][:,1]
+            nn_report[f"{tag} L{k+1}"] = float(np.mean(nn))
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Write CSVs (with actual parnmes + groups)
@@ -419,7 +414,7 @@ plt.rcParams.update({
     "font.size": 10
 })
 
-# Color/marker map (colorblind-friendly; kv_mult dense -> neutral gray)
+# Color/marker map (colorblind-friendly; ersd_mult dense -> neutral gray)
 C_SCALE = "#ff7f0e"  # orange
 C_MULT  = "#7f7f7f"  # gray
 C_LITHO = "#2ca02c"  # green (if used)
@@ -498,13 +493,13 @@ def _plot_layer(ax, layer_idx, title, panel_tag):
     _draw_active_boundary(ax, layer_idx)
 
     # Pilot points (use pp_cache so it reflects filtering/duplication)
-    # kv_mult (dense)
-    if "kv_mult_pp" in pp_cache:
-        kk = pp_cache["kv_mult_pp"]
+    # ersd_mult (dense)
+    if "ersd_mult_pp" in pp_cache:
+        kk = pp_cache["ersd_mult_pp"]
         kk = kk[kk["Layer"] == layer_idx]
         if not kk.empty:
             ax.scatter(kk["X"], kk["Y"], s=9, c=C_MULT, marker=M_MULT,
-                       alpha=0.85, edgecolors="none", zorder=3, label="Kriging variance multiplier")
+                       alpha=0.85, edgecolors="none", zorder=3, label="ER kriging sd multiplier")
 
     # scale_pp (sparser)
     if "scale_pp" in pp_cache:
@@ -554,7 +549,7 @@ _north_arrow(axes[0], xy=(0.16, 0.16))
 
 # Legend: build explicit handles to avoid dupes and control order
 handles = [
-    Line2D([], [], marker=M_MULT,  color=C_MULT,  linestyle="None", markersize=5, label="Kriging uncertainty multiplier"),
+    Line2D([], [], marker=M_MULT,  color=C_MULT,  linestyle="None", markersize=5, label="ER kriging sd multiplier"),
     Line2D([], [], marker=M_SCALE, color=C_SCALE, markeredgecolor="black", markeredgewidth=0.5,
            linestyle="None", markersize=6, label="ER-texture scale"),
 ]

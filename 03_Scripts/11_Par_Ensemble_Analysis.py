@@ -252,7 +252,7 @@ plt.show()
 # Intersect members that exist in both iterations
 #common_members = par_iter0.index.intersection(par_results.index)
 
-kv_cols = [c for c in par_iter0.columns if c.startswith("kv_mult")]
+kv_cols = [c for c in par_iter0.columns if c.startswith(("ersd_mult", "kv_mult"))]
 
 kv0 = par_iter0.loc['base', kv_cols].to_numpy().ravel()
 
@@ -299,7 +299,7 @@ plt.show()
 #   2) realization 127
 #   3) full ensemble pooled (including base)
 
-kv_cols = [c for c in par_iter0.columns if c.startswith("kv_mult")]
+kv_cols = [c for c in par_iter0.columns if c.startswith(("ersd_mult", "kv_mult"))]
 
 example_member = "127"
 
@@ -536,7 +536,8 @@ def build_hydraulic_props(par_df):
     # --- Kh ---
     out["kh_ff"] = par_df["kminff1"]
     out["kh_mf"] = out["kh_ff"] * par_df["kminmf1_m"]
-    out["kh_sc"] = out["kh_mf"] * par_df["kminsc1_m"]
+    # SC independent since 2026-11-24 (kminsc1), a ratio on MF before (kminsc1_m)
+    out["kh_sc"] = par_df["kminsc1"] if "kminsc1" in par_df else out["kh_mf"] * par_df["kminsc1_m"]
     out["kh_mc"] = out["kh_sc"] * par_df["kminmc1_m"]
     out["kh_vc"] = out["kh_mc"] * par_df["kminvc1_m"]
 

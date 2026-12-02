@@ -431,7 +431,7 @@ def plot_pp_metric_map(
 # Main
 # ----------------------------------------------------------------------------------------------------------------------
 
-kv_cols = [c for c in par_iter0.columns if c.startswith("kv_mult")]
+kv_cols = [c for c in par_iter0.columns if c.startswith(("ersd_mult", "kv_mult"))]
 scale_cols = [c for c in par_iter0.columns if c.startswith("scale_")]
 
 # Build long dataframes

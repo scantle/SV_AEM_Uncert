@@ -7,7 +7,9 @@ from tqdm import tqdm
 from pathlib import Path
 import project_paths as paths
 import tex_ladder
+import pp_geostats
 import PUMPRED
+import Build_Localization_Matrix
 import shutil
 import glob
 import json
@@ -43,39 +45,70 @@ prior_file = data_dir / 'prior_parameters.csv'
 # Out
 pst_file = 'svihm_ies.pst'
 ensemble_size = 500
+ies_num_reals = 200   # realizations actually run (first n of the prior ensemble), plus the base; 500 for the final run
+use_localizer = True  # localizer.jcb from Build_Localization_Matrix.py (built from this pst)
 
 # Bounds are placed at +/- n_sd prior std devs (transformed space) so they are rarely reached
 n_sd = 3.0
 
 # Pilot point priors by family (center from the pp_init CSVs written by 04)
 #   sd in transformed units (log10 if log), hard_lo/hard_hi limit the bounds
-#   scale_shift: local ln shift of all five ER-texture scales together (0.05 = all scales +5%)
+#   ersd_mult: multiplier on the ER kriging std dev (standard normal error). Kriging between PPs shrinks the field
+#     (cell rms ~0.66 x PP sd), so sd 1.5 gives a cell rms ~1
+#   scale_shift: local ln shift of all five ER-texture scales together (0.05 = all scales +5%). Kriged cell sd is
+#     ~0.82 x PP sd, so 0.06 gives ~0.05
 PP_PRIOR = {
-    "kv_mult":     dict(transform='none', sd=1.0,  hard_lo=-3.0, hard_hi=3.0),
-    "scale_shift": dict(transform='none', sd=0.05, hard_lo=None, hard_hi=None),
+    "ersd_mult":   dict(transform='none', sd=1.5,  hard_lo=-4.5, hard_hi=4.5),
+    "scale_shift": dict(transform='none', sd=0.06, hard_lo=None, hard_hi=None),
     "aem_var":     dict(transform='none', sd=None, hard_lo=0.0,  hard_hi=5.0),   # KVME only
     "lth_var":   dict(transform='none', sd=None, hard_lo=0.0,  hard_hi=5.0),   # KVME only
 }
 
+# Local scale shifts (ln) at ag wells where evidence independent of pumping (WCR specific capacity, logs) conflicts
+# with the AEM. Added to the PP shift with a cosine taper (radius in RES2PAR_preproc.py). Uncorrelated.
+#   -0.5 puts 508743 (L2) about at the Fine -> Mixed_Fine step (texture-stage test), 18329 needs about -0.9
+LSHIFT_WELLS = [508743, 18329]
+LSHIFT_LAYER = 2
+LSHIFT_PRIOR = dict(center=-0.5, sd=0.3)
+
+# Pumping reduction (fraction of requested extraction) at each ag well cell: less-than inequality
+#   weight sized so the cells over the threshold at the prior mean are ~5% of prior-mean phi
+#   excluded: 128015 (cell drained to its bottom, a heads/recharge issue), 49057 (edge-well exception)
+pmpr_max = 0.25
+pmpr_weight = 30.0
+pmpr_exclude = [128015, 49057]
+
+# Screened transmissivity (log10 m2/d) from WCR specific capacity: greater-than obs (specific capacity T is a
+# lower bound). well: (screen top depth, screen bottom depth (m), T m2/d). 563225 has total depth only.
+TCOL_WELLS = {508743:  (11.0, 46.6, 33.0),
+              1087981: (7.0,  43.3, 500.0),
+              563225:  (0.0,  54.9, 223.0)}
+tcol_sd = 0.5
+
 # Prior filter on derived texture properties (reported, not silent)
-filt_kvc = (10.0, 200.0)   # m/d, very coarse K
+filt_kvc = (10.0, 500.0)   # m/d, very coarse K
 filt_anff_max = 100.0      # fine-fine anisotropy
+filt_mfff_max = 100.0      # K_MF / K_FF, every zone chain
+filt_order = True          # K order: K_MF < K_SC, and Mixed_Coarse, Very_Coarse >= Mixed_Fine, every zone chain
+
+# Zone K chains (E, W; same form as the global chain, suffix in place of '1'), prior correlation with the global
+# chain and each other, by chain parameter (log space). K_VC range filter applies to every chain.
+#   kminsc 0.5 gives the E/W SC contrast the same sd as MF's (SC is independent of MF)
+zone_chains = ['e', 'w']
+zone_rho = {'kminff': 0.6, 'kminmf': 0.7, 'kminsc': 0.5, 'kminmc': 0.7, 'kminvc': 0.7}
+
+# Other prior correlations (log space)
+#   FF K - FF anisotropy: lens package (clay with silty sand lenses), Kh and aniso rise together, Kv about independent
+#   MFR domains: equicorrelated (common error carried by all four, same prior as global x domain multipliers)
+pair_rho = {('kminff1', 'anisoff1_m'): 0.5, ('kminffe', 'anisoff1_m'): 0.3, ('kminffw', 'anisoff1_m'): 0.3}
+mfr_domains = ['mfr_east', 'mfr_west', 'mfr_quartz', 'mfr_north']
+mfr_rho = 0.5
 
 # Global ER-texture scale ladder: prior mean and covariance from the bootstrap scale solutions (Scantlebury et al. 2026)
 ladder_boot_file = data_dir / 'rho_dict.json'
 tex_dist_file = data_dir / 'lognorm_dist_clustered.par'
 
-# horizontal / vertical ranges (meters) and sills by PP family - Exponential Variogram
-# must match 04_Write_Initial_PilotPoint_Files.py
-# (but here we have a vertical to constrain variation between layers)
-# (I've used the resistivity vertical range)
-PP_GS = {
-    "aem_var":   dict(ah=40*2,   av=78.4,   sill=1.0, nugget=0.0),
-    "lth_var":   dict(ah=259*1,  av=78.4,   sill=1.0, nugget=0.0),
-    "kv_mult":   dict(ah=93*2,   av=78.4,   sill=1.0, nugget=0.0),
-    # 'scale_*' handled specially below per texture with same ranges
-    "scale":     dict(ah=2317*2, av=78.4,   sill=1.0, nugget=0.0),
-}
+# Pilot point variograms (horizontal and vertical) are in pp_geostats.py, shared with 04
 
 # Observation noise correlation, fitted to the residual correlograms of the 2025 calibration (iteration 3)
 #   rho(t) = (1 - sum w) exp(-t/L) + sum_k w_k cos(2 pi k t / 365.25), t in days
@@ -123,28 +156,6 @@ def get_model_zeds_at_locs(mg, loc_df, x_col='X', y_col='Y',layer_col='Layer'):
 
 #----------------------------------------------------------------------------------------------------------------------#
 
-def exp_cov3d(names, x, y, z, ah, av, sill=1.0, nugget=0.0):
-    """
-    3D anisotropic exponential covariance. Since pyemu can't handle 3d!
-    Distance d = sqrt((dx/ah)^2 + (dy/ah)^2 + (dz/av)^2).
-    Cov = sill * exp(-d), with optional hard taper at d > cutoff_mult.
-    ah,av are the exponential SCALE parameters (not practical ranges).
-    """
-    x = np.asarray(x, float); y = np.asarray(y, float); z = np.asarray(z, float)
-    n = len(names)
-    dx = (x[:,None] - x[None,:]) / ah
-    dy = (y[:,None] - y[None,:]) / ah
-    dz = (z[:,None] - z[None,:]) / av
-    d  = np.sqrt(dx*dx + dy*dy + dz*dz)
-
-    C = sill * np.exp(-d)
-
-    # diagonal variance (include nugget on diag)
-    np.fill_diagonal(C, sill + nugget)
-    return pyemu.Cov(x=C, names=list(names))
-
-#----------------------------------------------------------------------------------------------------------------------#
-
 def prior_sd_and_bounds(center, transform, sd, hard_lo=None, hard_hi=None, n_sd=3.0):
     """
     Bounds at center +/- n_sd * sd in transformed space. If a hard limit falls inside that, the sd is
@@ -167,12 +178,21 @@ def prior_sd_and_bounds(center, transform, sd, hard_lo=None, hard_hi=None, n_sd=
 
 #----------------------------------------------------------------------------------------------------------------------#
 
-def build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=None):
+def zone_chain_names(stem, z):
+    return f'{stem}{z}' if stem in ['kminff', 'kminsc'] else f'{stem}{z}_m'
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=None, zone_rho=None, zones=(), pair_rho=None,
+                                  equi_blocks=()):
     """
     pst: pyemu.Pst
     pp_pars: DataFrame indexed by parnme with columns ['pargp','X','Y','Z','Layer']
     prior_sd: Series of prior std devs (transformed space) indexed by parnme, for ALL adjustable params
     ladder_cov: DataFrame (names x names) dense block for the scale ladder parameters
+    zone_rho: dict chain stem -> correlation between the global ('1') and zone chain parameters
+    pair_rho: dict (name, name) -> correlation
+    equi_blocks: list of (names, rho), equal correlation within each block
     returns: pyemu.Cov covering ALL adjustable params, with PP sub-blocks filled by 3D geostats
     """
     # 1) base diagonal from the prior std devs
@@ -180,18 +200,15 @@ def build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=None):
     F = np.diag(prior_sd.loc[order].values ** 2)
 
     # Fill in those diagonals from pilot point covariances
-    families = ["aem_var","lth_var","kv_mult"] + sorted({g.split("_L")[0] for g in pp_pars["pargp"] if g.startswith("scale_")})
+    families = ["aem_var","lth_var","ersd_mult"] + sorted({g.split("_L")[0] for g in pp_pars["pargp"] if g.startswith("scale_")})
     for fam in families:
         sub = pp_pars[pp_pars["pargp"].str.startswith(fam)]
+        sub = sub[sub.index.isin(order)]
         if sub.empty:
             continue
-        if fam.startswith("scale_"):
-            cfg = PP_GS['scale']
-        else:
-            cfg = PP_GS[fam]
         # correlation (sill 1) scaled by each pilot point's prior std dev
-        C = exp_cov3d(names=sub.index.values,
-                      x=sub["X"].values, y=sub["Y"].values, z=sub["Z"].values, ah=cfg["ah"], av=cfg["av"])
+        C = pp_geostats.cov3d(names=sub.index.values, x=sub["X"].values, y=sub["Y"].values, z=sub["Z"].values,
+                              fam='scale' if fam.startswith("scale_") else fam)
         sd = prior_sd.loc[C.row_names].values
         # inject block
         idx = [order.index(nm) for nm in C.row_names]
@@ -202,21 +219,45 @@ def build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=None):
         idx = [order.index(nm) for nm in ladder_cov.index]
         F[np.ix_(idx, idx)] = ladder_cov.values
 
-    # 3) return as pyemu.Cov (same ordering as pst)
+    # 3) equal correlation between the same K chain parameter in the global and zone chains
+    if zone_rho is not None:
+        for stem, rho in zone_rho.items():
+            names = [zone_chain_names(stem, z) for z in ['1', *zones] if zone_chain_names(stem, z) in order]
+            idx = [order.index(nm) for nm in names]
+            sd = prior_sd.loc[names].values
+            C = np.full((len(names), len(names)), rho)
+            np.fill_diagonal(C, 1.0)
+            F[np.ix_(idx, idx)] = C * np.outer(sd, sd)
+
+    # 4) single pairs and equicorrelated blocks
+    for (a, b), rho in (pair_rho or {}).items():
+        i, j = order.index(a), order.index(b)
+        F[i, j] = F[j, i] = rho * np.sqrt(F[i, i] * F[j, j])
+    for names, rho in equi_blocks:
+        idx = [order.index(nm) for nm in names]
+        sd = prior_sd.loc[names].values
+        C = np.full((len(names), len(names)), rho)
+        np.fill_diagonal(C, 1.0)
+        F[np.ix_(idx, idx)] = C * np.outer(sd, sd)
+
+    # 5) must be positive definite to draw from
+    np.linalg.cholesky(F)
+
+    # 6) return as pyemu.Cov (same ordering as pst)
     return pyemu.Cov(x=F, names=order)
 
 #----------------------------------------------------------------------------------------------------------------------#
 
-def t2p_par2par_chain(df):
+def t2p_par2par_chain(df, zone='1'):
     out = {}
-    # --- K chain ---
+    # --- K chain (zone suffix; the other chains are global) ---
     pvals = df.copy()
 
-    out['k_ff'] = pvals['kminff1']
-    out['k_mf'] = out['k_ff'] * pvals['kminmf1_m']
-    out['k_sc'] = out['k_mf'] * pvals['kminsc1_m']
-    out['k_mc'] = out['k_sc'] * pvals['kminmc1_m']
-    out['k_vc'] = out['k_mc'] * pvals['kminvc1_m']
+    out['k_ff'] = pvals[f'kminff{zone}']
+    out['k_mf'] = out['k_ff'] * pvals[f'kminmf{zone}_m']
+    out['k_sc'] = pvals[f'kminsc{zone}']
+    out['k_mc'] = out['k_sc'] * pvals[f'kminmc{zone}_m']
+    out['k_vc'] = out['k_mc'] * pvals[f'kminvc{zone}_m']
 
     # --- Aniso chain ---
     out['an_vc'] = pvals['anisovc1']
@@ -351,11 +392,13 @@ def assign_priors(par, pp_pars, prior_par, pp_prior, n_sd=3.0):
 
 #----------------------------------------------------------------------------------------------------------------------#
 
-def draw_prior(pst, cov, n_reals, filt_kvc, filt_anff_max, shapes, oversample=5, seed=42):
+def draw_prior(pst, cov, n_reals, filt_kvc, filt_anff_max, filt_mfff_max, shapes, filt_order=True, zones=(),
+               oversample=5, seed=42):
     """
     Draws the prior ensemble from cov (full covariance, so cross-group/layer correlation is kept), reports
     draws outside bounds, then applies the texture filters and reports their acceptance rates.
     Scale ladder draws outside bounds are rejected rather than clipped (clipping breaks their correlation).
+    The K_VC range, MF/FF cap and K order filters apply to every zone chain in the pst.
     """
     pe = pyemu.ParameterEnsemble.from_gaussian_draw(pst, cov=cov, num_reals=n_reals*oversample, by_groups=False)
     bnds = pst.parameter_data.loc[pe.columns, ['parlbnd', 'parubnd']]
@@ -371,6 +414,19 @@ def draw_prior(pst, cov, n_reals, filt_kvc, filt_anff_max, shapes, oversample=5,
     keep = (tex.k_vc > filt_kvc[0]) & (tex.k_vc < filt_kvc[1]) & (tex.an_ff < filt_anff_max)
     print(f'Texture filter acceptance: {keep.mean():.1%} ({keep.sum()} of {len(keep)})')
 
+    # Filter on K texture order (SC is independent of MF, MC and VC can fall below MF), the MF/FF cap and K_VC range
+    for z in ['1', *[z for z in zones if f'kminff{z}' in pe.columns]]:
+        tz, _ = t2p_par2par_chain(pd.DataFrame(pe, columns=pe.columns), zone=z)
+        ok_mf = tz.k_mf / tz.k_ff <= filt_mfff_max
+        ok_vc = (tz.k_vc > filt_kvc[0]) & (tz.k_vc < filt_kvc[1])
+        ok = (tz.k_mf < tz.k_sc) & (tz.k_mc >= tz.k_mf) & (tz.k_vc >= tz.k_mf)
+        print(f'K chain {z}: K_VC {filt_kvc[0]:g}-{filt_kvc[1]:g} {ok_vc.mean():.1%}, MF/FF <= {filt_mfff_max:g} '
+              f'{ok_mf.mean():.1%}, MF < SC {(tz.k_mf < tz.k_sc).mean():.1%}, '
+              f'order (MF < SC, MC and VC >= MF) {ok.mean():.1%} of draws' + ('' if filt_order else ' (not filtered)'))
+        keep = keep & ok_mf & ok_vc
+        if filt_order:
+            keep = keep & ok
+
     # Filter on ER-texture probability order (max dip in E[texture] as ER increases)
     ln_scales = tex_ladder.ladder_lnscales(pe.loc[:, tex_ladder.ladder_names].to_numpy())
     dip = pd.Series([tex_ladder.order_dip(ls, shapes) for ls in ln_scales], index=pe.index)
@@ -382,6 +438,30 @@ def draw_prior(pst, cov, n_reals, filt_kvc, filt_anff_max, shapes, oversample=5,
     if keep.sum() < n_reals:
         raise ValueError('Not enough draws pass the texture filter; revisit the texture priors')
     return pe.loc[keep[keep].index].sample(frac=1.0, random_state=seed).iloc[:n_reals].reset_index(drop=True)
+
+#----------------------------------------------------------------------------------------------------------------------#
+
+def realized_vs_specified(pst, cov, pe, rho_min=0.3):
+    """
+    Std dev and correlation of the accepted (filtered, clipped) ensemble vs the prior covariance, in transformed space.
+    Non-PP parameters by name; specified pairs with |rho| >= rho_min. Returns (sd table, correlation table)
+    """
+    par = pst.parameter_data
+    names = [n for n in pe.columns if n in cov.row_names and
+             not n.startswith(('ersd_mult', 'scale_shift', 'aem_var', 'lth_var'))]
+    x = pe[names].astype(float).copy()
+    logp = par.loc[names, 'partrans'] == 'log'
+    x.loc[:, logp[logp].index] = np.log10(x.loc[:, logp[logp].index])
+    c = cov.get(row_names=names, col_names=names).as_2d
+    sd_spec = np.sqrt(np.diag(c))
+    sd = pd.DataFrame({'pargp': par.loc[names, 'pargp'], 'sd_spec': sd_spec, 'sd_real': x.std().values})
+    sd['ratio'] = sd.sd_real / sd.sd_spec
+    r_spec = c / np.outer(sd_spec, sd_spec)
+    r_real = x.corr().values
+    i, j = np.where(np.triu(np.abs(r_spec) >= rho_min, 1))
+    rho = pd.DataFrame({'a': [names[k] for k in i], 'b': [names[k] for k in j], 'rho_spec': r_spec[i, j],
+                        'rho_real': r_real[i, j]})
+    return sd, rho
 
 #----------------------------------------------------------------------------------------------------------------------#
 
@@ -518,6 +598,12 @@ for nm, c, sd in zip(tex_ladder.ladder_names, ladder_mean, np.sqrt(np.diag(ladde
     prior_par.loc[nm, ['pargp', 'center', 'transform', 'sd', 'hard_lo', 'hard_hi', 'scale', 'offset', 'source']] = \
         ['ladder', c, 'none', sd, np.nan, np.nan, 1.0, 0.0, 'Bootstrap of Scantlebury et al. (2026) ER-texture scales']
 
+# Local scale shifts
+for w in LSHIFT_WELLS:
+    prior_par.loc[f'lshift_{w}', ['pargp', 'center', 'transform', 'sd', 'hard_lo', 'hard_hi', 'scale', 'offset', 'source']] = \
+        ['lshift', LSHIFT_PRIOR['center'], 'none', LSHIFT_PRIOR['sd'], np.nan, np.nan, 1.0, 0.0,
+         'Well review 2026-11-17']
+
 # Texture shapes (fixed) for the order check
 tex_shapes = pd.read_table(tex_dist_file, sep=r'\s+', skiprows=1).set_index('Texture').loc[tex_ladder.texs, 'Shape'].values
 
@@ -550,7 +636,7 @@ shutil.copytree(exe_dir, fmdir / 'Bin')
 
 # Latest python scripts
 fm_scripts = ['GAGE2VOL.py', 'HOBPOSTPROC.py', 'LOGSTRSIM.py', 'PUMPRED.py', 'RES2PAR_preproc.py',
-              'STREAM_ADJUSTER.py', 'tex_ladder.py']
+              'STREAM_ADJUSTER.py', 'TCOL.py', 'tex_ladder.py']
 for f in fm_scripts:
     shutil.copy2(scpt_dir/ f, fmdir / 'Bin')
 
@@ -558,6 +644,34 @@ for f in fm_scripts:
 PUMPRED.write_ins(PUMPRED.obs_names(fmdir / 'MODFLOW' / f'{model_name}.dis',
                                     fmdir / 'SWBM' / 'ag_well_summary.txt'),
                   pest_dir / 'Pumping_Reduction.ins')
+
+# Ag well cells
+ag_wells = pd.read_csv(fmdir / 'SWBM' / 'ag_well_summary.txt', sep=r'\s+').set_index('well_id')
+ag_wells['pmpr_obs'] = [f'pmpr_l{k}_r{r:03d}_c{c:03d}' for k, r, c in
+                        zip(ag_wells['layer'], ag_wells['row_MF'], ag_wells['col_MF'])]
+
+# Local scale shift TPL
+with open(pest_dir / f'lshift_L{LSHIFT_LAYER}.dat.tpl', 'w') as f:
+    f.write('ptf $\n')
+    for w in LSHIFT_WELLS:
+        f.write(f"ls_{w} {ag_wells.loc[w, 'UTM_E']:.1f} {ag_wells.loc[w, 'UTM_N']:.1f} $ lshift_{w:<10d} $\n")
+
+# Screened transmissivity targets (screen length in each layer at the well cell) and INS
+top = gwf.dis.top.array
+botm = gwf.dis.botm.array
+tcol = []
+for w, (d_top, d_bot, T) in TCOL_WELLS.items():
+    r, c = ag_wells.loc[w, 'row_MF'] - 1, ag_wells.loc[w, 'col_MF'] - 1
+    z = [top[r, c], botm[0, r, c], botm[1, r, c]]
+    b = [max(0.0, min(z[k], z[0] - d_top) - max(z[k + 1], z[0] - d_bot)) for k in range(2)]
+    tcol.append([f'tcol_{w}', r + 1, c + 1, b[0], b[1], np.log10(T)])
+tcol = pd.DataFrame(tcol, columns=['obsnme', 'row', 'col', 'b1', 'b2', 'obsval'])
+print(tcol)
+tcol.drop(columns='obsval').to_csv(fmdir / 'preproc' / 'tcol_targets.csv', index=False, float_format='%.3f')
+with open(pest_dir / 'tcol.out.ins', 'w') as f:
+    f.write('pif ~\n')
+    for nm in tcol['obsnme']:
+        f.write(f'l1 w !{nm}!\n')
 
 # Remove and remake target directory, copy in files
 # (keeps .pixi so batches already launched from this folder keep their python)
@@ -590,7 +704,8 @@ for f in tpl_files:  # Where they get written by PEST
     in_file = f.removesuffix('.tpl')
     if in_file in ['t2p_par2par.in', 'sfr2par.in']:
         in_files.append('SVIHM/' + in_file)
-    elif in_file in ['catchment_mult.txt','landcover_table.txt','streamflow_multipliers.txt']:
+    elif in_file in ['catchment_mult_raw.txt', 'inflow_global.txt', 'landcover_table.txt',
+                     'streamflow_multipliers.txt']:
         in_files.append('SVIHM/SWBM/' + in_file)
     else:  # most
         in_files.append('SVIHM/preproc/' + in_file)
@@ -604,7 +719,7 @@ for f in ins_files:
 #        out_files.append('SVIHM/MODFLOW/' + out_file + '.out')
     if out_file=='head_obs_reader':
         out_files.append('SVIHM/MODFLOW/' + 'head_obs_for_pest.out')
-    elif out_file=='tex_order.out':
+    elif out_file in ['tex_order.out', 'tcol.out']:
         out_files.append('SVIHM/preproc/' + out_file)
     else:
         out_files.append('SVIHM/MODFLOW/' + out_file + '.out')
@@ -647,13 +762,24 @@ obs.loc['tex_dip', ['obsval', 'weight', 'obgnme', 'standard_deviation', 'drop_vi
 obs.loc['tex_rev_aem', ['obsval', 'weight', 'obgnme', 'standard_deviation']] = [0.0, 0.0, 'tex_diag', 0.0]
 obs_updated += 2
 
-# Pumping reduced by MF-NWT (fraction of requested extraction): zero weight until a threshold is set
+# Pumping reduced by MF-NWT (fraction of requested extraction): less-than inequality at each ag well cell (no phi
+# while met), basin totals reported only
 pmpr = obs.index[obs.index.str.startswith('pmpr_')]
 obs.loc[pmpr, ['obsval', 'weight', 'standard_deviation']] = [0.0, 0.0, 0.0]
-obs.loc[pmpr, 'obgnme'] = 'pmp_red_cell'
 obs.loc[pmpr[pmpr.str.startswith('pmpr_wy')], 'obgnme'] = 'pmp_red_wy'
 obs.loc['pmpr_total', 'obgnme'] = 'pmp_red_total'
+pmpr_cell = pmpr[pmpr.str.match(r'pmpr_l\d')]
+pmpr_off = ag_wells.loc[pmpr_exclude, 'pmpr_obs'].unique()
+obs.loc[pmpr_cell, ['obsval', 'weight', 'obgnme']] = [pmpr_max, pmpr_weight, 'l_pmp_red_cell']
+obs.loc[pmpr_off, ['weight', 'obgnme']] = [0.0, 'pmp_red_cell_off']
+print(f'Pumping reduction: {len(pmpr_cell) - len(pmpr_off)} cells < {pmpr_max}, excluded {list(pmpr_off)} '
+      f'(wells there: {ag_wells.index[ag_wells.pmpr_obs.isin(pmpr_off)].tolist()})')
 obs_updated += len(pmpr)
+
+# Screened transmissivity at wells with a WCR specific capacity: greater-than
+obs.loc[tcol['obsnme'], 'obsval'] = tcol['obsval'].values
+obs.loc[tcol['obsnme'], ['weight', 'obgnme', 'standard_deviation']] = [1.0 / tcol_sd, 'g_tcol', 0.0]
+obs_updated += len(tcol)
 
 print(f'Updated {obs_updated} / {obs.shape[0]} obs in PST, and {sfr_obs.shape[0]+hob_obs.shape[0]} in CSVs')
 
@@ -713,18 +839,31 @@ print(t2p_par2par_frompar(par))
 #----------------------------------------------------------------------------------------------------------------------#
 
 # build full cov with PP blocks
-full_cov = build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=ladder_cov)
+full_cov = build_full_cov_with_pp_blocks(pst, pp_pars, prior_sd, ladder_cov=ladder_cov, zone_rho=zone_rho,
+                                         zones=zone_chains, pair_rho=pair_rho, equi_blocks=[(mfr_domains, mfr_rho)])
 full_cov.to_coo("parcov.jcb")
 pst.pestpp_options["parcov"] = "parcov.jcb"
 
 # full_cov.to_ascii(work_dir / "parcov.cov")
 # pst.pestpp_options["parcov"] = "parcov.cov"
 
-prior_pe = draw_prior(pst, full_cov, ensemble_size, filt_kvc, filt_anff_max, tex_shapes)
+prior_pe = draw_prior(pst, full_cov, ensemble_size, filt_kvc, filt_anff_max, filt_mfff_max, tex_shapes,
+                      filt_order=filt_order, zones=zone_chains)
+
+# What the filters and clipping did to the prior
+sd_check, rho_check = realized_vs_specified(pst, full_cov, prior_pe)
+sd_check.to_csv(paths.DERIVED_DIR / 'prior_realized_sd.csv')
+rho_check.to_csv(paths.DERIVED_DIR / 'prior_realized_rho.csv', index=False)
+print('Realized / specified sd by group (accepted draws):')
+print(sd_check.groupby('pargp').ratio.agg(['min', 'median', 'max']).round(2).to_string())
+print(f'Specified correlations |rho| >= 0.3: {len(rho_check)}, largest change '
+      f'{(rho_check.rho_real - rho_check.rho_spec).abs().max():.2f}')
+print(rho_check.assign(diff=rho_check.rho_real - rho_check.rho_spec).sort_values('diff', key=abs, ascending=False)
+      .head(10).round(2).to_string(index=False))
 
 prior_pe.to_csv("prior_pe.csv")
 pst.pestpp_options["ies_parameter_ensemble"] = "prior_pe.csv"
-pst.pestpp_options["ies_num_reals"] = ensemble_size
+pst.pestpp_options["ies_num_reals"] = ies_num_reals
 
 # If you get curious
 good_tex_pars, _ = t2p_par2par_chain(prior_pe)
@@ -764,10 +903,14 @@ pst.control_data.noptmax = -1
 pst.pestpp_options["ies_enforce_bounds"] = True
 pst.pestpp_options["overdue_giveup_fac"] = 3
 
-# Localization
-pst.pestpp_options["ies_localizer"] = "localizer.jcb"
-pst.pestpp_options["ies_autoadaloc"] = True
-pst.pestpp_options["ies_autoadaloc_sigma_dist"] = 2
+# Localization (rows/cols from this pst, so it is built here before the manifest)
+if use_localizer:
+    Build_Localization_Matrix.build_localizer(pst, work_dir).to_coo(work_dir / 'localizer.jcb')
+    pst.pestpp_options["ies_localizer"] = "localizer.jcb"
+    pst.pestpp_options["ies_autoadaloc"] = True
+    pst.pestpp_options["ies_autoadaloc_sigma_dist"] = 2
+elif (work_dir / 'localizer.jcb').exists():
+    (work_dir / 'localizer.jcb').unlink()
 
 pst.write(pst_file, version=2)
 

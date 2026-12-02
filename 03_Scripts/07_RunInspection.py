@@ -38,7 +38,7 @@ HEADS_MIN       = 0.0
 REALIZATIONS_TO_EXPORT = [284, 323]
 
 # Exclusions
-EXCLUDE_SUBSTRINGS = ["catch_mult_",'kv_mult']
+EXCLUDE_SUBSTRINGS = ["catch_mult_", 'ersd_mult', 'kv_mult']  # kv_mult: ersd_mult before 2026-11-24
 
 # Columns that are clearly not parameters and should never end up in .par files
 NON_PARAM_COLS = {"real_name"}
@@ -54,7 +54,8 @@ def calc_chain(df):
 
     out['k_ff'] = pvals['kminff1']
     out['k_mf'] = out['k_ff'] * pvals['kminmf1_m']
-    out['k_sc'] = out['k_mf'] * pvals['kminsc1_m']
+    # SC independent since 2026-11-24 (kminsc1), a ratio on MF before (kminsc1_m)
+    out['k_sc'] = pvals['kminsc1'] if 'kminsc1' in pvals else out['k_mf'] * pvals['kminsc1_m']
     out['k_mc'] = out['k_sc'] * pvals['kminmc1_m']
     out['k_vc'] = out['k_mc'] * pvals['kminvc1_m']
 

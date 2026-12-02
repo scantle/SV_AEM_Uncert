@@ -7,6 +7,7 @@ import flopy as fp
 import pyemu
 from tqdm import tqdm
 from pathlib import Path
+from scipy import ndimage
 from scipy.stats import lognorm
 import re
 import tex_ladder
@@ -41,6 +42,9 @@ plss_loc_var = 0.361
 # Include AEM/Lith KVME pilot points?
 kvme_pp_flag = False
 
+# Drop AEM/lithology intervals below the model bottom before writing the T2P dataset
+drop_below_bottom = True
+
 # Textures
 texs = ['Fine', 'Mixed_Fine','Sand', 'Mixed_Coarse', 'Very_Coarse']
 
@@ -51,11 +55,11 @@ PPSETS = {
         "dat_pattern": 'scale_pp_shift_L{lay}.dat',  # PEST will write this from tpl
         "fac_pattern": 'scale_pp_L{lay}.fac',        # pre-written factor file
     },
-    "kv_mult_pp": {
-        "targets": ['kv_mult'],
-        "dat_pattern": 'pp_kv_var_L{lay}.dat',
-        "fac_pattern": 'kv_mult_pp_L{lay}.fac',
-        "colname": 'kv_mult',
+    "ersd_mult_pp": {
+        "targets": ['ersd_mult'],
+        "dat_pattern": 'pp_ersd_mult_L{lay}.dat',
+        "fac_pattern": 'ersd_mult_pp_L{lay}.fac',
+        "colname": 'ersd_mult',
     },
 }
 
@@ -76,6 +80,10 @@ kvme_pp = {
 
 if kvme_pp_flag:
     PPSETS = PPSETS | kvme_pp
+
+# Local scale shifts at single wells (name x y value per line, PEST writes these from tpl; skipped if absent)
+lshift_pattern = 'lshift_L{lay}.dat'
+lshift_radius = 1000.0
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Functions/Classes
@@ -331,8 +339,23 @@ for tag, cfg in tqdm(PPSETS.items(), 'PP Set', total=len(PPSETS.keys())):
                 grid_df.loc[grid_df['layer'] == k, 'scale_shift'] = kriged
                 for t, tex in enumerate(texs):
                     grid_df.loc[grid_df['layer'] == k, tex + '_scale'] = np.exp(ln_scales[t] + kriged)
-            elif tag=='kv_mult_pp':
-                grid_df.loc[grid_df['layer'] == k, 'kv_mult'] = kriged
+            elif tag=='ersd_mult_pp':
+                grid_df.loc[grid_df['layer'] == k, 'ersd_mult'] = kriged
+
+# Local scale shifts (ln) at single wells, added to the PP shift with a cosine taper to zero at lshift_radius
+for k in range(nlay):
+    lshift_file = in_dir / lshift_pattern.format(lay=k+1)
+    if not lshift_file.exists():
+        continue
+    lshift = pd.read_csv(lshift_file, sep=r'\s+', header=None, names=['name', 'x', 'y', 'value'])
+    in_lay = grid_df['layer'] == k
+    add = np.zeros(in_lay.sum())
+    for _, w in lshift.iterrows():
+        d = np.hypot(grid_df.loc[in_lay, 'X'].values - w['x'], grid_df.loc[in_lay, 'Y'].values - w['y'])
+        add += w['value'] * np.where(d < lshift_radius, 0.5 * (1 + np.cos(np.pi * d / lshift_radius)), 0.0)
+    grid_df.loc[in_lay, 'scale_shift'] += add
+    for t, tex in enumerate(texs):
+        grid_df.loc[in_lay, tex + '_scale'] = np.exp(ln_scales[t] + grid_df.loc[in_lay, 'scale_shift'])
 
 # For RES2Par, add in (uniform) shape parameters
 tex_cols = []
@@ -351,13 +374,13 @@ grid_df_out['layer'] = grid_df_out['layer'] + 1  # 1-index for R2P
 grid_df_out[['node']+use_cols].to_csv(out_dir / 'interp_tex_dists.csv', index=False)
 print('Wrote Texture Distribution file: interp_tex_dists.csv')
 
-use_cols = ['layer','kv_mult']
+use_cols = ['layer','ersd_mult']
 grid_df_out = grid_df[use_cols].copy()
 grid_df_out['node'] = grid_df_out.index + 1  # 1-index for R2P
 grid_df_out['node'] = grid_df_out['node'] - grid_df_out['layer']*gwf.nrow*gwf.ncol
 grid_df_out['layer'] = grid_df_out['layer'] + 1  # 1-index for R2P
-grid_df_out[['node']+use_cols].to_csv(out_dir / 'kv_mult.csv', index=False)
-print('Wrote Texture Distribution file: kv_mult.csv')
+grid_df_out[['node']+use_cols].to_csv(out_dir / 'ersd_mult.csv', index=False)
+print('Wrote kriging sd multiplier file: ersd_mult.csv')
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Lithology Conversion
@@ -426,6 +449,27 @@ aem['var_logrho'] = np.log(aem['RHO_I_STD'])**2 + aem['RHO_I_VAR_SPREAD'] + aem[
 # Combine dataframes
 use_cols = ['WELL_INFO_ID','x','y','row','col','layer','GROUND_SURFACE_ELEVATION_m','TOP_DEPTH_m','BOT_DEPTH_m','logrho','var_logrho','data_type']
 resdf = pd.concat([litho[use_cols],aem[use_cols]])
+
+# Drop data below the model bottom (bottom of the deepest active layer). 3D kriging in T2P would otherwise use
+# intervals in the bedrock below the model. Intervals crossing the bottom are cut at the bottom.
+if drop_below_bottom:
+    resdf = resdf.reset_index(drop=True)
+    top2d = gwf.dis.top.array
+    botm3d = gwf.dis.botm.array
+    active = gwf.bas6.ibound.array != 0
+    bot_elev = np.full(top2d.shape, np.nan)
+    for k in range(nlay):
+        bot_elev = np.where(active[k], botm3d[k], bot_elev)
+    bot_depth = top2d - bot_elev
+    # Data placed outside the active grid (MAX_OUTSIDE_DIST) take the nearest active cell's bottom
+    nearest = ndimage.distance_transform_edt(np.isnan(bot_depth), return_distances=False, return_indices=True)
+    bot_depth = bot_depth[nearest[0], nearest[1]]
+    resdf['model_bot_depth'] = bot_depth[resdf['row'].astype(int), resdf['col'].astype(int)]
+    below = resdf['TOP_DEPTH_m'] >= resdf['model_bot_depth']
+    print(f'Dropping {below.sum()} intervals below the model bottom '
+          f'({(below & (resdf.data_type == "aem")).sum()} AEM, {(below & (resdf.data_type == "litho")).sum()} lithology)')
+    resdf = resdf.loc[~below].copy()
+    resdf['BOT_DEPTH_m'] = np.minimum(resdf['BOT_DEPTH_m'], resdf['model_bot_depth'])
 
 # Assemble into Texture2Par (2.1) dataset file: one location per log, intervals in depth order with top & bottom
 bad_depth = resdf['TOP_DEPTH_m'] >= resdf['BOT_DEPTH_m']
