@@ -45,7 +45,7 @@ prior_file = data_dir / 'prior_parameters.csv'
 # Out
 pst_file = 'svihm_ies.pst'
 ensemble_size = 500
-ies_num_reals = 200   # realizations actually run (first n of the prior ensemble), plus the base; 500 for the final run
+ies_num_reals = 240   # realizations actually run (first n of the prior ensemble), plus the base; 500 for the final run
 use_localizer = True  # localizer.jcb from Build_Localization_Matrix.py (built from this pst)
 
 # Bounds are placed at +/- n_sd prior std devs (transformed space) so they are rarely reached
@@ -623,6 +623,12 @@ if fmdir.exists():
 
 # Forward Model Files
 shutil.copytree(model_dir, fmdir)
+
+# No HDS file on workers (~9 GB per run; head obs come from HOB)
+oc_file = fmdir / 'MODFLOW' / f'{model_name}.oc'
+oc_lines = [l for l in open(oc_file) if l.strip().lower() != 'save head']
+with open(oc_file, 'w') as f:
+    f.writelines(oc_lines)
 
 # Head obs file,
 shutil.copy2(paths.DERIVED_DIR / 'head_obs_master.csv', fmdir / 'MODFLOW')
