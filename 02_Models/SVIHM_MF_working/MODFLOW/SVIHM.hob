@@ -4189,7 +4189,7 @@ Q32.173               380                 31.0   832.3690                       
 Q32.174               381                  2.0   832.3690                                                          # DATASET 6 - Observation 42.174
 Q32.175               381                 28.0   832.3690                                                          # DATASET 6 - Observation 42.175
 Q32.176               383                 30.0   832.3690                                                          # DATASET 6 - Observation 42.176
-QV01                    1         83         18        -83                  0.0     0.3282    -0.1673     0.0000   # DATASET 3 - Observation 43
+QV01                    1         83         17        -83                  0.0     0.0000     0.0000     0.0000   # DATASET 3 - Observation 43
          1                                                                                                         # DATASET 5 - Observation 43
 QV01.1                213                  4.0   851.8979                                                          # DATASET 6 - Observation 43.1
 QV01.2                219                  8.0   854.2449                                                          # DATASET 6 - Observation 43.2
@@ -9484,7 +9484,7 @@ ST173.1754            408                 27.0   825.9044                       
 ST173.1755            408                 28.0   825.9074                                                          # DATASET 6 - Observation 90.1755
 ST173.1756            408                 29.0   825.9074                                                          # DATASET 6 - Observation 90.1756
 ST173.1757            408                 30.0   825.9074                                                          # DATASET 6 - Observation 90.1757
-ST178                   1        319        110      -1156                  0.0     0.4256     0.0957     0.0000   # DATASET 3 - Observation 91
+ST178                   1        319        111      -1156                  0.0     0.0000     0.0000     0.0000   # DATASET 3 - Observation 91
          1                                                                                                         # DATASET 5 - Observation 91
 ST178.1               350                 19.0   877.0787                                                          # DATASET 6 - Observation 91.1
 ST178.2               350                 20.0   877.1595                                                          # DATASET 6 - Observation 91.2
@@ -29711,7 +29711,7 @@ ST788.949             408                 25.0   828.7421                       
 ST788.950             408                 26.0   828.7390                                                          # DATASET 6 - Observation 115.950
 ST788.951             408                 27.0   827.6905                                                          # DATASET 6 - Observation 115.951
 ST788.952             408                 30.0   828.4068                                                          # DATASET 6 - Observation 115.952
-ST790                   1        230        129      -1064                  0.0     0.2808     0.2126     0.0000   # DATASET 3 - Observation 116
+ST790                   1        230        128      -1064                  0.0     0.0000     0.0000     0.0000   # DATASET 3 - Observation 116
          1                                                                                                         # DATASET 5 - Observation 116
 ST790.1               374                  2.0   838.0598                                                          # DATASET 6 - Observation 116.1
 ST790.2               374                  3.0   838.0872                                                          # DATASET 6 - Observation 116.2
@@ -33328,7 +33328,7 @@ W31.37                397                 17.0   845.0394                       
 W31.38                398                 30.0   845.1979                                                          # DATASET 6 - Observation 124.38
 W31.39                399                 26.0   845.3320                                                          # DATASET 6 - Observation 124.39
 W31.40                400                 27.0   845.8776                                                          # DATASET 6 - Observation 124.40
-X7                      1         88        125       -136                  0.0     0.1070     0.0517     0.0000   # DATASET 3 - Observation 125
+X7                      1         88        126       -136                  0.0     0.0000     0.0000     0.0000   # DATASET 3 - Observation 125
          1                                                                                                         # DATASET 5 - Observation 125
 X7.1                  186                 31.0   834.3540                                                          # DATASET 6 - Observation 125.1
 X7.2                  188                  3.0   834.3022                                                          # DATASET 6 - Observation 125.2

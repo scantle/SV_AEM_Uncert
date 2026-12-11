@@ -80,7 +80,8 @@ ESHIFT_PRIOR = {1: dict(center=-0.25, sd=0.25), 2: dict(center=0.0, sd=0.3)}
 # Wells the model cannot yet represent at their level (M2/P18, east front; council 2026-12-05): AVG weight and a
 # structural sd added to the AVG noise. The spread of the AVG residual across the defensible east-T / MFR
 # combinations of the forward factorial (working/m2p18) sets the sd. Localizer rows limited in Build_Localization_Matrix
-STRUCT_WELLS = {'M2': dict(weight=0.5, sd=4.0), 'P18': dict(weight=1.0, sd=2.0)}
+# F56 (restored 12/2026): 2025 posterior ~6.7 m low while ST186 nearby is ~2.8 m high, a gradient the model misses
+STRUCT_WELLS = {'M2': dict(weight=0.5, sd=4.0), 'P18': dict(weight=1.0, sd=2.0), 'F56': dict(weight=1.0, sd=3.0)}
 
 # Pumping reduction (fraction of requested extraction) at each ag well cell: less-than inequality
 #   weight sized so the cells over the threshold at the prior mean are ~5% of prior-mean phi

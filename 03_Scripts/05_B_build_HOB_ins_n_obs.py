@@ -42,24 +42,31 @@ wt_dict = {'N2': ['after_date', pd.to_datetime('01/01/2019')],   # outlier remov
            'ST794': ['rolling_median', 0.7,  90, 0.0],  # Smooth to remove high-frequency oscillations
            'ST888': ['rolling_median', 1.0,  60, 0.0],  # Smooth to remove high-frequency oscillations
            'ST987': ['rolling_median', 1.0, 180, 0.0],  # Smooth to remove high-frequency oscillations
-           'ST655': ['after_date', pd.to_datetime('10/01/1990')],  # Too close to model edge
-           'L32' : ['after_date', pd.to_datetime('10/01/1990')],  # Too close to model edge, datum change issue?
+           'ST655': ['after_date', pd.to_datetime('10/01/1990')],  # Edge cell next to a stream; obs flat for 3 months while sim falls 10-15 m (stuck logger or disconnected stream)
+           #'L32' : ['after_date', pd.to_datetime('10/01/1990')],  # Restored 12/2026: prior covers it, no step in the record
            'QV19' : ['after_date', pd.to_datetime('10/01/1990')],  # Very little data, hard to hit, not best well in area (see QV17,QV18)
            'QV04' : ['after_date', pd.to_datetime('10/01/1990')],  # Very little data, hard to hit, not best well in area (see QV17,QV18)
            #'G40'  : ['after_date', pd.to_datetime('10/01/1990')],  # Too close to model edge (but let's try it)
            #'N15'  : ['after_date', pd.to_datetime('10/01/1990')],  # Too close to model edge (but let's try it)
           }
 
-drop_avg = ['R18',  # observations above surface level
-            'F56',  # near model edge and near a stream - avg hard to hit, somewhat conflicts with ST186, etc, nearby
-            'QV14',  # Elevation seems to conflict with nearby Q12 - datum issue?
-            'K22',  # Conflicted, previous versions of model struggled as well - datum issue?
-            'W31',  # Conflicts (avg too low) with ST192, M12
+drop_avg = ['R18',  # observations above land surface, cell has a DRNO outlet that caps the head
+            #'F56',  # Restored 12/2026 with a structural sd (06 STRUCT_WELLS): gradient with ST186 the model misses
+            'QV14',  # Datum issue: ~8-9 m below QV12/QV13 on matching dates (0.1-0.2 km away, same ground per DEM)
+            'K22',  # Datum/discretization issue: stream cell, sim pinned to the streambed (cell top - 2 m), obs ~1.2 m below it
+            'W31',  # Datum issue: steady 1.4 m below ST192 (same cell, same ground per DEM) on the same dates
             ]
 
-drop_diff = ['SCV_5',  # too close to model edge, but avg is useful
-             'ST202',  # too close to model edge, but avg is useful
+drop_diff = [#'SCV_5',  # Restored 12/2026: seasonal signal fits (r 0.87), model drawdown too large at the edge
+             'ST202',  # Thin edge cell: obs drop ~8 m every summer, sim stays flat in every realization; avg is useful
+             'ST790',  # Snapped edge cell: sim recedes to a floor between recharge events, obs stay 1-2 m higher for
+                       # months; half the readings outside every prior realization. Avg is useful (MFR east)
             ]
+
+# Wells off the active grid moved to the nearest active cell in the HOB (12/2026; QV01, ST178, ST790, X7).
+# QV01, X7 and ST790 (avg) are targets after the 12/2026 prior check; ST178 stays zero weight (sim held by the
+# stream in adjacent cells, obs show pumping-like summer drops).
+monitor_wells = ['ST178']
 
 # Don't show hydrographs
 plt.ioff()
@@ -488,6 +495,9 @@ for w in drop_avg:
 
 for w in drop_diff:
     obs_master.loc[(obs_master.wellid == w) & (obs_master.group == 'hds_diff'), 'weight'] = 0.0
+
+for w in monitor_wells:
+    obs_master.loc[obs_master.wellid == w, 'weight'] = 0.0
 
 # Add in our r^2 dummy observation
 r2_row = pd.DataFrame([{
