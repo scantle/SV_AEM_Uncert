@@ -85,6 +85,11 @@ if kvme_pp_flag:
 lshift_pattern = 'lshift_L{lay}.dat'
 lshift_radius = 1000.0
 
+# East zone scale shift (ln), one value per layer over ppzones zone 2 (layer value per line, PEST writes it from tpl;
+# skipped if absent)
+eshift_file = 'eshift.dat'
+eshift_zone = 2
+
 #----------------------------------------------------------------------------------------------------------------------#
 # Functions/Classes
 #----------------------------------------------------------------------------------------------------------------------#
@@ -356,6 +361,18 @@ for k in range(nlay):
     grid_df.loc[in_lay, 'scale_shift'] += add
     for t, tex in enumerate(texs):
         grid_df.loc[in_lay, tex + '_scale'] = np.exp(ln_scales[t] + grid_df.loc[in_lay, 'scale_shift'])
+
+# East zone shift (ln), added to the PP shift in every zone 2 cell of the layer
+if (in_dir / eshift_file).exists():
+    eshift = pd.read_csv(in_dir / eshift_file, sep=r'\s+', header=None, names=['layer', 'value'])
+    zlines = [l for l in open(in_dir / 'ppzones.dat') if not l.startswith('#')][1:]
+    ezone = np.array(' '.join(zlines).split(), int)[:gwf.dis.nrow * gwf.dis.ncol].reshape(gwf.dis.nrow, gwf.dis.ncol)
+    ezone = ezone == eshift_zone
+    for lay, value in zip(eshift['layer'], eshift['value']):
+        sel = ((grid_df['layer'] == lay - 1).values & ezone[grid_df['row'].values, grid_df['col'].values])
+        grid_df.loc[sel, 'scale_shift'] += value
+        for t, tex in enumerate(texs):
+            grid_df.loc[sel, tex + '_scale'] = np.exp(ln_scales[t] + grid_df.loc[sel, 'scale_shift'])
 
 # For RES2Par, add in (uniform) shape parameters
 tex_cols = []

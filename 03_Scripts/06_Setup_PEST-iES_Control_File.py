@@ -71,6 +71,17 @@ LSHIFT_WELLS = [508743, 18329]
 LSHIFT_LAYER = 2
 LSHIFT_PRIOR = dict(center=-0.5, sd=0.3)
 
+# East zone (ppzones 2) ER-texture scale shift (ln), one per layer, added to the PP shift in RES2PAR_preproc.py
+#   L1: co-located logs read lower ER in the east for the same texture (coarse -0.17, fine -0.30 ln; shallow coarse
+#   -0.5 to -0.85) and the top 15 m AEM calls 80% fine where logs say 53% (geology_zones s03/s06). L2: no directional
+#   evidence (15-40 m bias same as the west), centred 0. -0.5 opens the frontal Fine band ~9x in T.
+ESHIFT_PRIOR = {1: dict(center=-0.25, sd=0.25), 2: dict(center=0.0, sd=0.3)}
+
+# Wells the model cannot yet represent at their level (M2/P18, east front; council 2026-12-05): AVG weight and a
+# structural sd added to the AVG noise. The spread of the AVG residual across the defensible east-T / MFR
+# combinations of the forward factorial (working/m2p18) sets the sd. Localizer rows limited in Build_Localization_Matrix
+STRUCT_WELLS = {'M2': dict(weight=0.5, sd=4.0), 'P18': dict(weight=1.0, sd=2.0)}
+
 # Pumping reduction (fraction of requested extraction) at each ag well cell: less-than inequality
 #   weight sized so the cells over the threshold at the prior mean are ~5% of prior-mean phi
 #   excluded: 128015 (cell drained to its bottom, a heads/recharge issue), 49057 (edge-well exception)
@@ -532,7 +543,9 @@ def head_obs_noise(hob_obs, n_reals):
         noise.update(dict(zip(g.index, (e - m[:, None]).T)))
         avg_nme = f'{well}_avg'.lower()
         noise[avg_nme] = m
-        sd_ratio.append([m.std() / avg.loc[avg_nme, 'standard_deviation'],
+        if well in STRUCT_WELLS:
+            noise[avg_nme] = m + np.random.standard_normal(n_reals) * STRUCT_WELLS[well]['sd']
+        sd_ratio.append([noise[avg_nme].std() / avg.loc[avg_nme, 'standard_deviation'],
                          np.sqrt(((e - m[:, None]).var(0)).mean() / (g['standard_deviation']**2).mean())])
         reading[well] = pd.DataFrame(e.T, index=dates).groupby(level=0).first()
         head[well] = (g['obsval'] + avg.loc[avg_nme, 'obsval']).set_axis(dates).groupby(level=0).first()
@@ -604,6 +617,11 @@ for w in LSHIFT_WELLS:
         ['lshift', LSHIFT_PRIOR['center'], 'none', LSHIFT_PRIOR['sd'], np.nan, np.nan, 1.0, 0.0,
          'Well review 2026-11-17']
 
+# East zone scale shift
+for lay, p in ESHIFT_PRIOR.items():
+    prior_par.loc[f'eshift_l{lay}', ['pargp', 'center', 'transform', 'sd', 'hard_lo', 'hard_hi', 'scale', 'offset', 'source']] = \
+        ['eshift', p['center'], 'none', p['sd'], np.nan, np.nan, 1.0, 0.0, 'Draft 2026-12-05, see ESHIFT_PRIOR']
+
 # Texture shapes (fixed) for the order check
 tex_shapes = pd.read_table(tex_dist_file, sep=r'\s+', skiprows=1).set_index('Texture').loc[tex_ladder.texs, 'Shape'].values
 
@@ -661,6 +679,12 @@ with open(pest_dir / f'lshift_L{LSHIFT_LAYER}.dat.tpl', 'w') as f:
     f.write('ptf $\n')
     for w in LSHIFT_WELLS:
         f.write(f"ls_{w} {ag_wells.loc[w, 'UTM_E']:.1f} {ag_wells.loc[w, 'UTM_N']:.1f} $ lshift_{w:<10d} $\n")
+
+# East zone scale shift TPL
+with open(pest_dir / 'eshift.dat.tpl', 'w') as f:
+    f.write('ptf $\n')
+    for lay in ESHIFT_PRIOR:
+        f.write(f"{lay} $ eshift_l{lay:<8d} $\n")
 
 # Screened transmissivity targets (screen length in each layer at the well cell) and INS
 top = gwf.dis.top.array
@@ -798,6 +822,13 @@ if obs.loc[obs.standard_deviation.isna(), :].count().max() > 0:
 # Weight Adjustments
 #----------------------------------------------------------------------------------------------------------------------#
 
+# Structural wells: AVG weight, structural sd added to the AVG noise sd (hob_obs too, for the noise check)
+for well, s in STRUCT_WELLS.items():
+    nm = f'{well}_avg'.lower()
+    sd = np.sqrt(obs.loc[nm, 'standard_deviation'] ** 2 + s['sd'] ** 2)
+    obs.loc[nm, ['weight', 'standard_deviation']] = [s['weight'], sd]
+    hob_obs.loc[nm, 'standard_deviation'] = sd
+    print(f'{well} AVG: weight {s["weight"]}, noise sd {sd:.2f} m (structural {s["sd"]})')
 
 
 #----------------------------------------------------------------------------------------------------------------------#

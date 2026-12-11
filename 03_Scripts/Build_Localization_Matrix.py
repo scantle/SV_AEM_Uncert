@@ -15,6 +15,9 @@ Rules
   - BY and AS update the K chains, the globals, scale_shift and the inflow/streambed/MFR parameters upstream of the
     gauge. FJ updates everything except ersd_mult and lshift. No BY/AS/FJ row updates ersd_mult.
   - tex_dip updates the ladder only. Dummies are open to every row.
+  - eshift (east zone scale shift) is localized like the east K chain.
+  - CONTAIN_WELLS rows (M2/P18) update only nearby ersd_mult/scale_shift/lshift PPs and their MFR domain's catch_mult
+    and mfr: no globals, chains or eshift, so wells the model cannot yet represent don't steer basin-wide parameters.
 """
 import re
 import sys
@@ -50,6 +53,9 @@ R_CHAIN  = 2000.0                                   # K chain -> point obs withi
 # K chain -> ppzones zones it sets (1 R, 2 E, 3 W, 4 Q; Q is chain 1 x zkq)
 ZONE_CHAIN = {'1': [1, 4], 'e': [2], 'w': [3]}
 QUARTZ_ZONE = 4
+
+# Head wells whose rows are limited to local parameters (council 2026-12-05)
+CONTAIN_WELLS = ['M2', 'P18']
 
 # Streamflow gauges (SFR segment, reach), see SVIHM.gag
 GAUGES = {'by': (10, 1), 'as': (12, 153), 'fj': (30, 29), 'sck': (29, 47)}
@@ -183,6 +189,7 @@ def build_localizer(pst, build_dir):
         elif p.startswith('scale_shift_'):     fam[p] = 'scale'
         elif p.startswith('lshift_'):          fam[p] = 'lshift'
         elif m:                                fam[p], chain[p] = 'chain', m.group(2)
+        elif p.startswith('eshift_'):          fam[p], chain[p] = 'chain', 'e'
         elif p == 'zkq':                       fam[p] = 'zkq'
         elif p.startswith('mfr_'):             fam[p] = 'mfr'
         elif p in catch_dom:                   fam[p] = 'catch'
@@ -270,6 +277,9 @@ def build_localizer(pst, build_dir):
                        index=kinds.index[kinds == 'point'])
     for (x, y), idx in pts.groupby(['x', 'y']).groups.items():
         M[oi[idx].values] = point_cols(x, y)
+    contain = [o for o in obs_names if o in hob.index and hob[o].upper() in CONTAIN_WELLS]
+    M[oi[contain].values] &= (f['ersd'] | f['scale'] | f['lshift'] | f['catch'] | f['mfr'] | f['dummy'])
+    print(f'Contained rows ({", ".join(CONTAIN_WELLS)}): {len(contain)}')
 
     #-- Checks
     is_q_pt = pd.Series(False, index=obs_names)
