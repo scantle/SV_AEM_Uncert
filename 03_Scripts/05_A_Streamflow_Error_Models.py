@@ -21,8 +21,8 @@ plt_dir = paths.PLOT_DIR / 'strflw_error'
 plt_dir.mkdir(parents=True, exist_ok=True)
 
 streams = ['FJ','SCK','AS','BY']
-stream_files = ['FJ (USGS 11519500) Daily Flow, 1990-10-01_2025-08-31.csv',
-                'SCK_F25484_Stream_Flow_Rate_Daily_Means_09292025.csv',
+stream_files = ['FJ (USGS 11519500) Daily Flow, 1990-10-01_2026-09-30.csv',
+                'SCK_F25484_Stream_Flow_Rate_Daily_Means_12112026.csv',
                 'Scott River Above Serpa Lane.txt',
                 'Scott River Below Youngs Dam.txt']
 
