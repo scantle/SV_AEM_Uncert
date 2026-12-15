@@ -29,15 +29,12 @@ from scipy.spatial import cKDTree
 from pathlib import Path
 import project_paths as paths
 import pp_geostats
+import hob_wells
 
 
 #----------------------------------------------------------------------------------------------------------------------#
 # Settings
 #----------------------------------------------------------------------------------------------------------------------#
-
-# For various reasons, I'm not allowed to share this file with the well locations
-# Please contact me if you have any questions!
-hob_key_file = paths.SVIHM_REPO / 'SVIHM_Input_Files' / 'reference_data_for_plots' / '_hob_key.csv'
 
 # Grid (lower left corner, 100 m cells)
 xoff = 499977.0
@@ -221,8 +218,7 @@ def build_localizer(pst, build_dir):
     #-- Observations: point locations, gauges
     hob = pd.read_csv(paths.DERIVED_DIR / 'head_obs_master.csv', usecols=['obsnme', 'wellid'])
     hob = hob.dropna().assign(obsnme=lambda d: d.obsnme.str.lower()).set_index('obsnme')['wellid']
-    key = pd.read_csv(paths.private_file(hob_key_file))[['well_id', 'x_proj', 'y_proj']]
-    key = key.drop_duplicates('well_id').set_index('well_id')
+    key = hob_wells.read_hob_wells(sv / 'MODFLOW' / 'SVIHM.hob', xoff, yoff, delr, nrow).set_index('well_id')
     tcol = pd.read_csv(sv / 'preproc' / 'tcol_targets.csv').set_index('obsnme')
 
     kind, loc = {}, {}
@@ -230,7 +226,7 @@ def build_localizer(pst, build_dir):
         m_pm = re.match(r'^pmpr_l\d_r(\d+)_c(\d+)$', o)
         m_g = re.match(r'^(by|as|fj|sck)_w(\d{4})(\d{2})\d{2}$', o)
         if o in hob.index:
-            kind[o], loc[o] = 'point', tuple(key.loc[hob[o], ['x_proj', 'y_proj']])
+            kind[o], loc[o] = 'point', tuple(key.loc[hob[o], ['x', 'y']])
         elif m_pm:
             kind[o], loc[o] = 'point', tuple(v.item() for v in cell_xy(int(m_pm.group(1)), int(m_pm.group(2)), nrow))
         elif o in tcol.index:

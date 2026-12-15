@@ -5,6 +5,7 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 from pathlib import Path
 import project_paths as paths
+import hob_wells
 import flopy
 
 #----------------------------------------------------------------------------------------------------------------------#
@@ -186,7 +187,6 @@ def active_polygon_from_mask(mg, layer_mask):
 
 m = flopy.modflow.Modflow.load(f"{model_name}.nam", model_ws=mf_dir, check=False, forgive=True, load_only=['DIS','BAS6'])
 
-wells_shpfile = paths.private_file(shp_dir / "hobwells.shp")
 
 # Analysis Settings
 streams_path=None       # e.g., river polyline shapefile
@@ -209,7 +209,8 @@ active_mask, xcc, ycc = get_active_mask_from_flopy(m)
 # Optional refinement buffers
 refine_poly = None
 
-dp_gdf = gpd.read_file(wells_shpfile) if wells_shpfile else None
+wells = hob_wells.read_hob_wells()
+dp_gdf = gpd.GeoDataFrame(geometry=gpd.points_from_xy(wells.x, wells.y))
 #st_gdf = gpd.read_file(streams_path) if streams_path else None
 refine_poly = make_refine_buffer(dp_gdf, point_buffer=point_buffer)
 
